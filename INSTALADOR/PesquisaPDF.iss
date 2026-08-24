@@ -37,6 +37,7 @@ VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Instalador do Pesquisa PDF
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
+SetupIconFile=..\RECURSOS\icone_pesquisa_pdf.ico
 
 [Languages]
 Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -46,6 +47,7 @@ Name: "desktopicon"; Description: "Criar atalho na Area de Trabalho"; GroupDescr
 
 [Files]
 Source: "..\SAIDA\APP\PesquisaPDF\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\VERSAO.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\RUNTIME\tesseract\*"; DestDir: "{app}\runtime\tesseract"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

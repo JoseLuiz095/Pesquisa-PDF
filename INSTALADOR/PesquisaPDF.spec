@@ -13,6 +13,8 @@ a = Analysis(
     datas=[
         (str(project_root / "VERSAO.txt"), "."),
         (str(project_root / "CONFIG" / "config.example.ini"), "."),
+        (str(project_root / "RECURSOS" / "icone_pesquisa_pdf.png"), "RECURSOS"),
+        (str(project_root / "RECURSOS" / "icone_pesquisa_pdf.ico"), "RECURSOS"),
     ],
     hiddenimports=["PIL._tkinter_finder"],
     hookspath=[],
@@ -41,6 +43,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     version=str(version_info),
+    icon=str(project_root / "RECURSOS" / "icone_pesquisa_pdf.ico"),
 )
 
 coll = COLLECT(

@@ -5,11 +5,32 @@ import queue
 import threading
 import tkinter as tk
 import webbrowser
+import sys
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from PIL import Image, ImageTk
 
 from pesquisa_pdf_app import engine, updater
 from pesquisa_pdf_app.version import APP_NAME, GITHUB_URL, __version__
+
+def _resource_path(*parts: str) -> Path:
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidate = Path(meipass).joinpath(*parts)
+            if candidate.exists():
+                return candidate
+        exe_dir = Path(sys.executable).resolve().parent
+        for base in (exe_dir, exe_dir / "_internal"):
+            candidate = base.joinpath(*parts)
+            if candidate.exists():
+                return candidate
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        candidate = parent.joinpath(*parts)
+        if candidate.exists():
+            return candidate
+    return Path(*parts)
 
 
 class SlimScrollbar(tk.Canvas):
@@ -103,6 +124,9 @@ class PdfSearchApp(tk.Tk):
         self.geometry(f"{width}x{height}+{x}+{y}")
         self.minsize(980, 620)
         self.configure(bg=self.BG)
+        self._window_icon_image = None
+        self._header_icon_image = None
+        self._apply_window_icon()
 
         self.selected_folder: Path | None = None
         self.node_paths: dict[str, Path] = {}
@@ -128,6 +152,15 @@ class PdfSearchApp(tk.Tk):
         self.after(100, self._poll_events)
         self.after(2200, lambda: self._check_update(silent=True))
         self.after(300, self.search_entry.focus_set)
+
+    def _apply_window_icon(self) -> None:
+        try:
+            icon_path = _resource_path("RECURSOS", "icone_pesquisa_pdf.png")
+            image = Image.open(icon_path).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+            self._window_icon_image = ImageTk.PhotoImage(image)
+            self.iconphoto(True, self._window_icon_image)
+        except Exception:
+            self._window_icon_image = None
 
     def _configure_style(self) -> None:
         style = ttk.Style(self)
@@ -217,10 +250,13 @@ class PdfSearchApp(tk.Tk):
         inner = tk.Frame(header, bg=self.NAVY)
         inner.pack(fill="both", expand=True, padx=22, pady=10)
 
-        logo = tk.Frame(inner, bg=self.PRIMARY, width=42, height=42)
-        logo.pack(side="left", padx=(0, 12))
-        logo.pack_propagate(False)
-        tk.Label(logo, text="P", bg=self.PRIMARY, fg="white", font=(self.FONT, 18, "bold")).pack(expand=True)
+        try:
+            icon_path = _resource_path("RECURSOS", "icone_pesquisa_pdf.png")
+            image = Image.open(icon_path).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS)
+            self._header_icon_image = ImageTk.PhotoImage(image)
+            tk.Label(inner, image=self._header_icon_image, bg=self.NAVY, bd=0).pack(side="left", padx=(0, 12))
+        except Exception:
+            self._header_icon_image = None
 
         brand = tk.Frame(inner, bg=self.NAVY)
         brand.pack(side="left", fill="y")

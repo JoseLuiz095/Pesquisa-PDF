@@ -12,13 +12,26 @@ UPDATE_SHA_ASSET = "PesquisaPDF-Setup.exe.sha256"
 def _read_version() -> str:
     import sys
 
+    candidates: list[Path] = []
     if getattr(sys, "frozen", False):
-        candidates = [Path(sys.executable).resolve().parent / "VERSAO.txt"]
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.extend([
+            exe_dir / "VERSAO.txt",
+            exe_dir / "_internal" / "VERSAO.txt",
+        ])
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "VERSAO.txt")
     else:
         here = Path(__file__).resolve()
-        candidates = [parent / "VERSAO.txt" for parent in here.parents]
+        candidates.extend(parent / "VERSAO.txt" for parent in here.parents)
 
+    seen: set[str] = set()
     for version_file in candidates:
+        key = str(version_file)
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             if version_file.exists():
                 value = version_file.read_text(encoding="utf-8").strip()

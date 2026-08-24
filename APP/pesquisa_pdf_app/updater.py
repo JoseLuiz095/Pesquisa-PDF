@@ -80,6 +80,16 @@ def _request(url: str, timeout: int = 15) -> urllib.request.Request:
     )
 
 
+
+
+def _remote_main_version() -> str:
+    url = f"https://raw.githubusercontent.com/{GITHUB_REPOSITORY}/main/VERSAO.txt"
+    try:
+        with urllib.request.urlopen(_request(url), timeout=8) as response:
+            return response.read().decode("utf-8", errors="ignore").strip().lstrip("v")
+    except Exception:
+        return ""
+
 def check_update() -> UpdateInfo:
     api = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
     try:
@@ -87,13 +97,21 @@ def check_update() -> UpdateInfo:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
+            remote_main = _remote_main_version()
+            if remote_main:
+                detail = (
+                    f"O c\u00f3digo v{remote_main} est\u00e1 na branch main, mas ainda n\u00e3o existe uma Release. "
+                    "Execute PUBLICAR_NOVA_VERSAO.bat para publicar o instalador e o SHA-256."
+                )
+            else:
+                detail = "Crie a primeira Release no GitHub para ativar as atualiza\u00e7\u00f5es autom\u00e1ticas."
             return UpdateInfo(
                 current_version=__version__,
-                latest_version=__version__,
+                latest_version=remote_main or __version__,
                 available=False,
                 can_install=False,
                 message="Canal de atualiza\u00e7\u00e3o ainda n\u00e3o publicado.",
-                detail="Crie a primeira Release no GitHub para ativar as atualiza\u00e7\u00f5es autom\u00e1ticas.",
+                detail=detail,
             )
         return UpdateInfo(
             current_version=__version__,
