@@ -1,0 +1,17 @@
+.venv/
+.buildenv/
+__pycache__/
+*.pyc
+*.log
+config.ini
+APP/pesquisa_pdf_app/data/
+updates/
+.update_backup/
+RUNTIME/tesseract/
+INSTALADOR/version_info.txt
+SAIDA/APP/
+SAIDA/BUILD/
+SAIDA/RELEASE/*
+!SAIDA/README.txt
+LOGS/*
+!LOGS/README.txt

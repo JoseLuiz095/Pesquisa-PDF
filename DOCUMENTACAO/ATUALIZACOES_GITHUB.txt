@@ -1,0 +1,23 @@
+PESQUISA PDF - ATUALIZACOES PELO GITHUB
+========================================
+
+Repositorio oficial:
+https://github.com/JoseLuiz095/Pesquisa-PDF.git
+
+Assets esperados em cada Release:
+PesquisaPDF-Setup.exe
+PesquisaPDF-Setup.exe.sha256
+
+Primeira configuracao local:
+CONFIGURAR_GITHUB_PRIMEIRA_VEZ.bat
+
+Publicacao de uma versao:
+PUBLICAR_NOVA_VERSAO.bat 1.5.3
+
+O publicador:
+1. atualiza VERSAO.txt;
+2. executa o gerador do instalador;
+3. faz commit e push da branch main;
+4. cria/atualiza a Release;
+5. envia EXE + SHA-256;
+6. confirma os assets publicados.
