@@ -1,53 +1,48 @@
-PESQUISA PDF - GERAR INSTALADOR
-===============================
+GERAR DISTRIBUICAO - PESQUISA PDF V1.6.0
+========================================
 
-1. Execute GERAR_INSTALADOR_EXE.bat na raiz.
-2. O processo gera o aplicativo em SAIDA\APP.
-3. O instalador final e criado em SAIDA\RELEASE.
-4. O log completo fica em LOGS\gerar_instalador.log.
+IMPORTANTE
+----------
+O computador de DESENVOLVIMENTO precisa de Python para compilar.
+O computador do USUARIO FINAL nao precisa de Python, Tesseract nem permissao de administrador.
 
-PASTAS IMPORTANTES
-APP            Codigo do sistema.
-INSTALADOR     PesquisaPDF.spec, PesquisaPDF.iss e metadados.
-FERRAMENTAS    Scripts internos de build.
-REQUISITOS     Dependencias Python.
-RUNTIME        Tesseract portatil.
-SAIDA          Tudo que e gerado pelo processo.
-LOGS           Diagnostico da compilacao.
+NO COMPUTADOR DE DESENVOLVIMENTO
+--------------------------------
+Execute:
+GERAR_DISTRIBUICAO.bat
 
-INNO SETUP
-A V1.5.2 nao depende apenas de Program Files.
-Ela verifica tambem:
-
-%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe
-%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe
-%ProgramFiles%\Inno Setup 6\ISCC.exe
-PATH do Windows
-Registro de desinstalacao do Windows
-
-Se ainda nao localizar, tenta winget e repete a deteccao.
-
-DIAGNOSTICO
-Execute FERRAMENTAS\DIAGNOSTICO_BUILD.bat para listar Python, Tesseract,
-ISCC.exe, Git e GitHub CLI encontrados na maquina.
-
-V1.5.7 - CONTROLE DE ESPACO EM DISCO
-------------------------------------
-O ambiente Python de build nao fica mais dentro do ZIP/pasta da versao.
-Ele e reutilizado em:
+O build usa ambiente compartilhado em:
 %LOCALAPPDATA%\PesquisaPDFBuild\venv
 
-Antes de compilar, o gerador:
-- remove SAIDA\BUILD e SAIDA\APP antigos;
-- remove .buildenv legado da pasta atual;
-- verifica se existem pelo menos 2 GB livres;
-- usa pip sem cache;
-- prepara um Tesseract portatil compacto (somente binarios + por/eng);
-- apos gerar Setup + SHA, remove SAIDA\BUILD, SAIDA\APP e RUNTIME\tesseract.
+Antes do build o sistema exige pelo menos 3 GB livres para evitar falhas do
+PyInstaller durante a etapa COLLECT.
 
-Se aparecer mensagem de pouco espaco, remova pastas antigas extraidas do
-PesquisaPDF em Downloads e esvazie a Lixeira. As versoes antigas que ja foram
-usadas para build podem conter .buildenv, SAIDA e RUNTIME grandes.
+SAIDA
+-----
+SAIDA\RELEASE\PesquisaPDF-Setup.exe
+SAIDA\RELEASE\PesquisaPDF-Setup.exe.sha256
+SAIDA\RELEASE\PesquisaPDF-Portatil-v1.6.0.zip
+SAIDA\RELEASE\PesquisaPDF-Portatil-v1.6.0.zip.sha256
 
-Limpeza manual da pasta atual:
-FERRAMENTAS\LIMPAR_TEMPORARIOS_BUILD.bat
+OPCAO 1 - SETUP (RECOMENDADA)
+-----------------------------
+PesquisaPDF-Setup.exe instala em:
+%LOCALAPPDATA%\Programs\PesquisaPDF
+
+O Inno Setup usa PrivilegesRequired=lowest. Isso significa instalacao por usuario,
+sem solicitar credencial administrativa do Windows.
+
+OPCAO 2 - PORTATIL
+------------------
+Quando a politica da maquina bloquear instaladores, entregue o ZIP portatil.
+O usuario extrai todo o ZIP e executa PesquisaPDF.exe.
+
+A versao portatil inclui:
+- runtime Python empacotado pelo PyInstaller;
+- PyMuPDF/Pillow/Tkinter;
+- Tesseract OCR;
+- idiomas por/eng;
+- icone e versao.
+
+Nunca envie a pasta do CODIGO-FONTE para o usuario final e nao use
+INICIAR_DESENVOLVIMENTO.bat nas estacoes da empresa.

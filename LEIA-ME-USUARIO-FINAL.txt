@@ -1,0 +1,25 @@
+PESQUISA PDF - ENTREGA PARA USUARIOS
+====================================
+
+NAO copie esta pasta de desenvolvimento para o computador do usuario.
+NAO execute INICIAR_DESENVOLVIMENTO.bat na estacao do usuario.
+Esse arquivo existe somente para programacao e exige Python.
+
+Depois de executar GERAR_DISTRIBUICAO.bat no computador de desenvolvimento,
+use somente um dos arquivos abaixo, em SAIDA\RELEASE:
+
+1) PesquisaPDF-Setup.exe  (RECOMENDADO)
+   - instala no perfil do usuario (%LOCALAPPDATA%)
+   - nao solicita privilegio de administrador
+   - nao exige Python
+   - nao exige Tesseract instalado
+   - cria atalhos e recebe atualizacoes pelo proprio aplicativo
+
+2) PesquisaPDF-Portatil-vX.Y.Z.zip  (FALLBACK)
+   - para computadores onde a instalacao estiver bloqueada por politica
+   - extraia todo o ZIP em uma pasta comum do usuario
+   - execute PesquisaPDF.exe
+   - nao exige administrador, Python ou Tesseract instalado
+
+O projeto-fonte, Git, Inno Setup e Python sao necessarios somente no computador
+de desenvolvimento que gera a distribuicao.

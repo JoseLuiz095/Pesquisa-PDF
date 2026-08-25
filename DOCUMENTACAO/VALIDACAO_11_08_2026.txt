@@ -1,0 +1,33 @@
+VALIDACAO COM A PASTA 11.08.2026 - V1.6.0
+=========================================
+
+Arquivos recebidos para teste: 5 PDFs.
+Paginas totais: 11.
+
+Foram identificadas 221 ocorrencias monetarias na camada de texto/OCR indexada.
+Para cada uma foi executada uma pesquisa usando a forma sem separador de milhar.
+Resultado: 221/221 ocorrencias recuperadas pela nova regra exata.
+
+Casos que exigiram ajuste de sinal e agora foram validados:
+- pesquisa 99,90 encontra -99,90;
+- pesquisa 699761,14 encontra -699.761,14;
+- pesquisa 5896,90 encontra -5.896,90;
+- pesquisa 94404,01 encontra -94.404,01;
+- pesquisa 136692,84 encontra -136.692,84.
+
+A busca considera o modulo do valor quando o usuario nao informa + ou -.
+Se o usuario informar explicitamente o sinal, ele passa a fazer parte da busca.
+
+Teste de especificidade:
+- 423 NAO encontra 343423859;
+- 423 NAO encontra 1423;
+- 423 encontra 423 e 423,00;
+- 7043,51 encontra 7.043,51, mas nao 17.043,51.
+
+Tambem foi criado um PDF hibrido de validacao contendo texto tecnico extraivel e
+um valor apenas na imagem. A busca rapida nao encontrou o valor, acionou o OCR
+profundo automaticamente e localizou a ocorrencia com coordenadas para destaque.
+
+Observacao: esse teste valida o conteudo recebido e extraido pelo motor. PDFs
+corrompidos, protegidos por senha ou imagens com qualidade muito baixa podem ser
+listados como erro durante a pesquisa e devem ser analisados individualmente.

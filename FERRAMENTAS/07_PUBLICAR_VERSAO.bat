@@ -49,7 +49,7 @@ if errorlevel 1 (
 if "%~1"=="" (
   set "SUGGESTED="
   if exist "%ROOT%\VERSAO.txt" set /p SUGGESTED=<"%ROOT%\VERSAO.txt"
-  if not defined SUGGESTED set "SUGGESTED=1.5.8"
+  if not defined SUGGESTED set "SUGGESTED=1.6.0"
   set /p VERSION=Informe a versao sem v [!SUGGESTED!]: 
   if not defined VERSION set "VERSION=!SUGGESTED!"
 ) else (
@@ -64,6 +64,8 @@ if errorlevel 1 (
   exit /b 1
 )
 
+set "PORTABLE=%ROOT%\SAIDA\RELEASE\PesquisaPDF-Portatil-v%VERSION%.zip"
+set "PORTABLE_SHA=%PORTABLE%.sha256"
 >"%ROOT%\VERSAO.txt" echo %VERSION%
 
 REM Prepara o Git, mas uma falha de push NAO bloqueia a Release.
@@ -116,6 +118,9 @@ if not exist "%SHA_FILE%" (
   pause
   exit /b 1
 )
+if not exist "%PORTABLE%" (
+  echo [AVISO] Pacote portatil nao encontrado: %PORTABLE%
+)
 
 REM Sincroniza o codigo, mas segue para a Release mesmo se o push falhar.
 where git.exe >nul 2>nul
@@ -142,8 +147,12 @@ echo Publicando GitHub Release %TAG%
 echo ============================================================
 "%GH%" release view "%TAG%" --repo "%REPO%" >nul 2>nul
 if errorlevel 1 (
-  echo Criando Release %TAG% com instalador e SHA-256...
-  "%GH%" release create "%TAG%" "%SETUP%" "%SHA_FILE%" --repo "%REPO%" --target main --title "Pesquisa PDF %TAG%" --notes "Atualizacao do Pesquisa PDF %TAG%." --latest
+  echo Criando Release %TAG% com instalador, SHA-256 e pacote portatil...
+  if exist "%PORTABLE%" (
+    "%GH%" release create "%TAG%" "%SETUP%" "%SHA_FILE%" "%PORTABLE%" "%PORTABLE_SHA%" --repo "%REPO%" --target main --title "Pesquisa PDF %TAG%" --notes "Atualizacao do Pesquisa PDF %TAG%." --latest
+  ) else (
+    "%GH%" release create "%TAG%" "%SETUP%" "%SHA_FILE%" --repo "%REPO%" --target main --title "Pesquisa PDF %TAG%" --notes "Atualizacao do Pesquisa PDF %TAG%." --latest
+  )
   if errorlevel 1 (
     echo.
     echo Falha ao criar a Release no GitHub.
@@ -153,7 +162,11 @@ if errorlevel 1 (
   )
 ) else (
   echo Release %TAG% ja existe. Atualizando os arquivos...
-  "%GH%" release upload "%TAG%" "%SETUP%" "%SHA_FILE%" --repo "%REPO%" --clobber
+  if exist "%PORTABLE%" (
+    "%GH%" release upload "%TAG%" "%SETUP%" "%SHA_FILE%" "%PORTABLE%" "%PORTABLE_SHA%" --repo "%REPO%" --clobber
+  ) else (
+    "%GH%" release upload "%TAG%" "%SETUP%" "%SHA_FILE%" --repo "%REPO%" --clobber
+  )
   if errorlevel 1 (
     echo Falha ao atualizar os arquivos da Release.
     pause

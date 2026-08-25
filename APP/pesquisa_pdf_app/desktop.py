@@ -434,9 +434,14 @@ class PdfSearchApp(tk.Tk):
         title_row2.grid(row=0, column=0, sticky="ew", columnspan=2)
         tk.Label(title_row2, text="2", bg=self.PRIMARY, fg="white", font=(self.FONT, 8, "bold"), width=3, pady=3).pack(side="left")
         tk.Label(title_row2, text="O que deseja encontrar?", bg=self.SURFACE, fg=self.TEXT, font=(self.FONT, 11, "bold")).pack(side="left", padx=(8, 0))
+        tk.Label(
+            search_body,
+            text="Busca exata: 423 n\u00e3o encontra 343423859. Valores aceitam formata\u00e7\u00f5es como 7043,51 ou 7.043,51.",
+            bg=self.SURFACE, fg=self.MUTED, font=(self.FONT, 8), anchor="w"
+        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(7, 0))
 
         entry_wrap = tk.Frame(search_body, bg="#FBFCFD", highlightthickness=1, highlightbackground=self.BORDER)
-        entry_wrap.grid(row=1, column=0, sticky="ew", pady=(12, 10), padx=(0, 9))
+        entry_wrap.grid(row=2, column=0, sticky="ew", pady=(8, 10), padx=(0, 9))
         entry_wrap.grid_columnconfigure(0, weight=1)
         self.search_entry = tk.Entry(
             entry_wrap,
@@ -450,10 +455,10 @@ class PdfSearchApp(tk.Tk):
         self.search_entry.grid(row=0, column=0, sticky="ew", padx=12, pady=11)
         self.search_entry.bind("<Return>", lambda _e: self._start_search())
         self.search_button = ttk.Button(search_body, text="Pesquisar", style="Accent.TButton", command=self._start_search)
-        self.search_button.grid(row=1, column=1, pady=(12, 10))
+        self.search_button.grid(row=2, column=1, pady=(8, 10))
 
         scope_box = tk.Frame(search_body, bg=self.PRIMARY_SOFT, highlightthickness=1, highlightbackground="#CFE8DD")
-        scope_box.grid(row=2, column=0, columnspan=2, sticky="ew")
+        scope_box.grid(row=3, column=0, columnspan=2, sticky="ew")
         scope_box.grid_columnconfigure(1, weight=1)
         tk.Label(scope_box, text="PASTA", bg=self.PRIMARY_SOFT, fg=self.PRIMARY_DARK, font=(self.FONT, 7, "bold"), padx=10).grid(row=0, column=0, sticky="w", pady=8)
         self.scope_label = tk.Label(
@@ -496,7 +501,7 @@ class PdfSearchApp(tk.Tk):
         self.result_title.grid(row=0, column=0, sticky="ew")
         tk.Label(
             result_header,
-            text="Clique em uma ocorr\u00eancia para abrir o PDF na p\u00e1gina localizada",
+            text="Clique em uma ocorr\u00eancia: o PDF abre marcado. No visualizador, use Ctrl+F, F3 e as setas.",
             bg=self.SURFACE,
             fg=self.MUTED,
             font=(self.FONT, 8),
@@ -820,7 +825,15 @@ class PdfSearchApp(tk.Tk):
                 text = f"{idx}/{total} PDFs - {file}"
             self.status_var.set(text)
         elif phase == "search":
-            self.status_var.set("Localizando ocorr\u00eancias...")
+            self.status_var.set("Localizando ocorr\u00eancias exatas...")
+        elif phase == "deep":
+            idx = int(data.get("page_index", 0) or 0)
+            total = int(data.get("page_total_all", 0) or 0)
+            file = data.get("file", "")
+            if total:
+                self.status_var.set(f"Verificando por imagem/OCR - {idx}/{total} p\u00e1ginas - {file}")
+            else:
+                self.status_var.set("Verificando tamb\u00e9m o conte\u00fado por imagem/OCR...")
 
     def _finish_search(self, results, stats, query) -> None:
         self.last_results = results
@@ -835,7 +848,9 @@ class PdfSearchApp(tk.Tk):
         occurrences = len(results)
         errors = len(stats.get("errors", []))
         if unique_files:
-            text = f"{unique_files} PDF(s) - {occurrences} ocorr\u00eancia(s) - {elapsed:.2f}s"
+            text = f"{unique_files} PDF(s) - {occurrences} ocorr\u00eancia(s) exata(s) - {elapsed:.2f}s"
+            if stats.get("deep_search"):
+                text += " - OCR complementar"
             if errors:
                 text += f" - {errors} erro(s)"
         else:

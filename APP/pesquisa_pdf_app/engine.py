@@ -77,7 +77,8 @@ IGNORED_DIRS = {
 }
 
 ProgressCallback = Callable[[dict], None]
-INDEX_VERSION = 2
+INDEX_VERSION = 3
+DEEP_OCR_VERSION = 1
 
 
 @dataclass
@@ -176,6 +177,7 @@ def init_db() -> None:
                 normalized TEXT NOT NULL,
                 compact TEXT NOT NULL,
                 layout_json TEXT NOT NULL DEFAULT '[]',
+                deep_ocr_json TEXT NOT NULL DEFAULT '[]',
                 UNIQUE(document_id, page_number),
                 FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
             );
@@ -190,6 +192,8 @@ def init_db() -> None:
         page_cols = {row[1] for row in conn.execute("PRAGMA table_info(pages)")}
         if "layout_json" not in page_cols:
             conn.execute("ALTER TABLE pages ADD COLUMN layout_json TEXT NOT NULL DEFAULT '[]'")
+        if "deep_ocr_json" not in page_cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN deep_ocr_json TEXT NOT NULL DEFAULT '[]'")
 
 
 def detect_tesseract() -> str | None:
@@ -348,19 +352,19 @@ def _native_layout(page: fitz.Page) -> tuple[str, list[dict]]:
     return content, lines
 
 
-def _ocr_layout(page: fitz.Page) -> tuple[str, list[dict]]:
+def _ocr_layout(page: fitz.Page, *, scale: float = 2.2, psm: int = 6) -> tuple[str, list[dict]]:
     if not TESSERACT_PATH:
         raise RuntimeError(
             "Este PDF precisa de OCR, mas o Tesseract OCR nao foi encontrado. Instale/repare o aplicativo."
         )
-    matrix = fitz.Matrix(2.2, 2.2)
+    matrix = fitz.Matrix(scale, scale)
     pix = page.get_pixmap(matrix=matrix, alpha=False)
     mode = "RGB" if pix.n >= 3 else "L"
     image = Image.frombytes(mode, [pix.width, pix.height], pix.samples)
     data = pytesseract.image_to_data(
         image,
         lang=OCR_LANGUAGE or None,
-        config="--oem 3 --psm 6 -c preserve_interword_spaces=1",
+        config=f"--oem 3 --psm {int(psm)} -c preserve_interword_spaces=1",
         output_type=pytesseract.Output.DICT,
     )
 
@@ -506,28 +510,128 @@ def index_document(pdf_path: Path, page_callback: ProgressCallback | None = None
     return {"cached": False, "pages": len(extracted), "native": native_count, "ocr": ocr_count}
 
 
+def _is_numeric_query(query: str) -> bool:
+    value = query.strip().replace("R$", "").replace("r$", "").strip()
+    return bool(value and re.fullmatch(r"[+-]?[0-9][0-9.\s]*(?:,[0-9]+)?", value))
+
+
+def _is_structured_code_query(query: str) -> bool:
+    value = query.strip()
+    return bool(re.search(r"\d", value) and any(ch in value for ch in "/-:") and not _is_numeric_query(value))
+
+
+def _decimal_value(value: str):
+    """Converte valor em formato brasileiro para Decimal-like string canonica.
+
+    A funcao evita transformar codigos longos em correspondencias parciais. Ela
+    e usada apenas para valores numericos isolados.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    raw = value.strip().casefold().replace("r$", "").strip()
+    raw = raw.replace(" ", "")
+    if not raw:
+        return None
+    try:
+        if "," in raw:
+            # pt-BR: ponto de milhar e virgula decimal.
+            raw = raw.replace(".", "").replace(",", ".")
+        elif raw.count(".") > 1:
+            raw = raw.replace(".", "")
+        elif raw.count(".") == 1:
+            left, right = raw.split(".", 1)
+            # 1.234 e tratado como milhar; 12.34 como decimal.
+            if len(right) == 3 and left.lstrip("+-").isdigit() and right.isdigit():
+                raw = left + right
+        return Decimal(raw)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+_NUM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9/\-])(?:R\$\s*)?[+-]?\d+(?:\.\d{3})*(?:,\d+)?(?![A-Za-z0-9/\-])", re.IGNORECASE)
+_STRUCT_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9./:_-]*")
+
+
+def _numeric_token_matches(query: str, token: str) -> bool:
+    q = query.strip().replace("R$", "").replace("r$", "").strip()
+    t = token.strip().replace("R$", "").replace("r$", "").strip()
+    if not q or not t:
+        return False
+
+    q_digits_only = bool(re.fullmatch(r"[+-]?\d+", q))
+    t_digits_only = bool(re.fullmatch(r"[+-]?\d+", t))
+    query_has_sign = q.startswith(("+", "-"))
+    if q_digits_only and t_digits_only:
+        # Pesquisa 423 nao pode encontrar 343423859 nem 00423. Se o usuario
+        # nao informou sinal, considera debito -423 e credito 423 como o mesmo
+        # valor pesquisado; o sinal continua visivel no trecho encontrado.
+        if query_has_sign:
+            return q == t
+        return q.lstrip("+") == t.lstrip("+-")
+
+    qv = _decimal_value(q)
+    tv = _decimal_value(t)
+    if qv is None or tv is None:
+        return False
+    return qv == tv if query_has_sign else abs(qv) == abs(tv)
+
+
+def _query_matches_text(text: str, query: str) -> bool:
+    """Correspondencia especifica, evitando substring dentro de numeros/palavras."""
+    cleaned = " ".join((text or "").split())
+    q = " ".join((query or "").split())
+    if not cleaned or not q:
+        return False
+
+    if _is_numeric_query(q):
+        return any(_numeric_token_matches(q, m.group(0)) for m in _NUM_TOKEN_RE.finditer(cleaned))
+
+    if _is_structured_code_query(q):
+        qc = compact_text(q)
+        if not qc:
+            return False
+        return any(compact_text(tok) == qc for tok in _STRUCT_TOKEN_RE.findall(cleaned))
+
+    tn = normalize_text(cleaned)
+    qn = normalize_text(q)
+    if not qn:
+        return False
+    # Frase/palavra exata em limites alfanumericos. Assim "pix" nao encontra
+    # "pixel" e "423" nao encontra um codigo maior.
+    pattern = r"(?<![\w])" + re.escape(qn).replace(r"\ ", r"\s+") + r"(?![\w])"
+    return re.search(pattern, tn, flags=re.UNICODE) is not None
+
+
+def _window_matches_candidate(candidate: str, query: str) -> bool:
+    candidate = " ".join(candidate.split()).strip(" ;|\t")
+    query = " ".join(query.split()).strip()
+    if not candidate or not query:
+        return False
+    if _is_numeric_query(query):
+        # A janela deve representar somente um numero/valor.
+        tokens = [m.group(0) for m in _NUM_TOKEN_RE.finditer(candidate)]
+        stripped = candidate.strip().casefold().replace("r$", "").strip()
+        if len(tokens) != 1:
+            return False
+        token_stripped = tokens[0].strip().casefold().replace("r$", "").strip()
+        if stripped != token_stripped:
+            return False
+        return _numeric_token_matches(query, tokens[0])
+    if _is_structured_code_query(query):
+        return compact_text(candidate) == compact_text(query)
+    cn = normalize_text(candidate).strip(" .,:;|()[]{}")
+    qn = normalize_text(query).strip(" .,:;|()[]{}")
+    return cn == qn
+
+
 def _line_matches(content: str, query: str) -> list[tuple[int, str]]:
-    qn = normalize_text(query)
-    qc = compact_text(query)
-    allow_compact = len(qc) >= 4
     lines = content.splitlines() or [content]
     matches: list[tuple[int, str]] = []
     for number, line in enumerate(lines, start=1):
         cleaned = line.strip()
-        if not cleaned:
-            continue
-        ln = normalize_text(cleaned)
-        if (qn and qn in ln) or (allow_compact and qc in compact_text(cleaned)):
+        if cleaned and _query_matches_text(cleaned, query):
             matches.append((number, cleaned))
-    if matches:
-        return matches
-    normalized_page = normalize_text(content)
-    compact_page = compact_text(content)
-    if (qn and qn in normalized_page) or (allow_compact and qc in compact_page):
-        for number, line in enumerate(lines, start=1):
-            if line.strip():
-                return [(number, line.strip())]
-    return []
+    return matches
 
 
 def _match_word_boxes(line: dict, query: str) -> tuple[tuple[float, float, float, float], ...]:
@@ -536,42 +640,52 @@ def _match_word_boxes(line: dict, query: str) -> tuple[tuple[float, float, float
         bbox = line.get("bbox") or []
         return (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
 
-    qn = normalize_text(query)
-    qc = compact_text(query)
-    allow_compact = len(qc) >= 4
+    found: list[tuple[float, float, float, float]] = []
+    seen: set[tuple[float, float, float, float]] = set()
 
-    # Primeiro tenta localizar dentro de uma unica palavra. Isso cobre valores
-    # como 7043,51 -> 7.043,51 e codigos sem pontuacao.
+    # Valores/codigos e palavras isoladas normalmente estao em uma unica palavra.
+    # Preferir esta caixa evita destacar a linha inteira ou a coluna vizinha.
     for word in words:
         text = str(word.get("text") or "")
-        wn = normalize_text(text)
-        wc = compact_text(text)
-        if (qn and qn in wn) or (allow_compact and qc in wc):
+        single_match = _window_matches_candidate(text, query)
+        if not single_match and not _is_numeric_query(query) and not _is_structured_code_query(query):
+            single_match = _query_matches_text(text, query)
+        if single_match:
             bbox = word.get("bbox") or []
             if len(bbox) == 4:
-                return (tuple(map(float, bbox)),)
+                box = tuple(map(float, bbox))
+                if box not in seen:
+                    seen.add(box)
+                    found.append(box)
+    if found:
+        return tuple(found)
 
-    # Depois tenta sequencias de palavras para pesquisas compostas.
-    max_span = min(12, len(words))
+    # Procura o menor intervalo de palavras que corresponda exatamente ao termo.
+    # Isso cobre OCR que separa, por exemplo, "7.043," e "51".
+    max_span = min(10, len(words))
     for start in range(len(words)):
-        parts: list[str] = []
         boxes: list[tuple[float, float, float, float]] = []
+        parts: list[str] = []
         for end in range(start, min(len(words), start + max_span)):
             parts.append(str(words[end].get("text") or ""))
             bbox = words[end].get("bbox") or []
             if len(bbox) == 4:
                 boxes.append(tuple(map(float, bbox)))
-            joined = " ".join(parts)
-            jn = normalize_text(joined)
-            jc = compact_text(joined)
-            if (qn and qn in jn) or (allow_compact and qc in jc):
-                return tuple(boxes)
-            # Evita crescer indefinidamente quando ja passou bastante do termo.
-            if qc and len(jc) > max(len(qc) * 3, len(qc) + 30):
+            candidates = [" ".join(parts)]
+            if len(parts) > 1:
+                candidates.append("".join(parts))
+            if any(_window_matches_candidate(candidate, query) for candidate in candidates):
+                union = _bbox_union(boxes)
+                if union not in seen and any(union):
+                    seen.add(union)
+                    found.append(union)
                 break
 
+    if found:
+        return tuple(found)
+
     bbox = line.get("bbox") or []
-    return (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
+    return (tuple(map(float, bbox)),) if len(bbox) == 4 and _query_matches_text(str(line.get("text") or ""), query) else ()
 
 
 def _layout_matches(layout_json: str, content: str, query: str) -> list[tuple[int, str, tuple[tuple[float, float, float, float], ...]]]:
@@ -582,44 +696,63 @@ def _layout_matches(layout_json: str, content: str, query: str) -> list[tuple[in
     if not isinstance(layout, list) or not layout:
         return [(line, snippet, ()) for line, snippet in _line_matches(content, query)]
 
-    qn = normalize_text(query)
-    qc = compact_text(query)
-    allow_compact = len(qc) >= 4
     matches = []
     for idx, line in enumerate(layout, start=1):
         text = str(line.get("text") or "").strip()
-        if not text:
-            continue
-        ln = normalize_text(text)
-        if (qn and qn in ln) or (allow_compact and qc in compact_text(text)):
+        if text and _query_matches_text(text, query):
             line_no = int(line.get("line") or idx)
-            matches.append((line_no, text, _match_word_boxes(line, query)))
-    if matches:
-        return matches
+            boxes = _match_word_boxes(line, query)
+            matches.append((line_no, text, boxes))
+    return matches
 
-    # Fallback de pagina: preserva a ocorrencia e ao menos destaca a linha mais
-    # proxima, caso o OCR tenha quebrado o termo entre linhas.
-    normalized_page = normalize_text(content)
-    compact_page = compact_text(content)
-    if (qn and qn in normalized_page) or (allow_compact and qc in compact_page):
-        for idx, line in enumerate(layout, start=1):
-            text = str(line.get("text") or "").strip()
-            if text:
-                bbox = line.get("bbox") or []
-                boxes = (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
-                return [(int(line.get("line") or idx), text, boxes)]
-    return []
+
+def _coarse_query_parts(query: str) -> tuple[str, str, int]:
+    qn = normalize_text(query)
+    qc = compact_text(query)
+    return qn, qc, 1 if len(qc) >= 3 else 0
+
+
+def _row_to_results(row, query: str, *, source_override: str | None = None, content_override: str | None = None, layout_override: str | None = None) -> list[SearchResult]:
+    rp = row["rel_path"]
+    content = content_override if content_override is not None else row["content"]
+    layout_json = layout_override if layout_override is not None else row["layout_json"]
+    source = source_override or row["source"]
+    output: list[SearchResult] = []
+    for line_no, snippet, boxes in _layout_matches(layout_json, content, query):
+        output.append(SearchResult(
+            file_name=Path(rp).name,
+            full_path=str(safe_path(rp)),
+            relative_path=rp,
+            page=int(row["page_number"]),
+            line=line_no,
+            source=source,
+            snippet=snippet or "Ocorrencia localizada nesta linha.",
+            match_boxes=boxes,
+        ))
+    return output
+
+
+def _dedupe_results(results: list[SearchResult]) -> list[SearchResult]:
+    output: list[SearchResult] = []
+    seen: set[tuple] = set()
+    for r in results:
+        boxes_key = tuple(tuple(round(v, 1) for v in b) for b in r.match_boxes)
+        key = (os.path.normcase(r.full_path), r.page, r.line, normalize_text(r.snippet), boxes_key)
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(r)
+    return output
 
 
 def search_cached(selected_folder: Path, query: str) -> list[SearchResult]:
     root = require_search_root()
     prefix = "" if selected_folder.resolve() == root else rel_path(selected_folder).rstrip("/") + "/"
-    qn = normalize_text(query)
-    qc = compact_text(query)
-    allow_compact = len(qc) >= 4
+    qn, qc, allow_compact = _coarse_query_parts(query)
 
     sql = """
-        SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact, p.layout_json
+        SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact,
+               p.layout_json, p.deep_ocr_json
         FROM pages p
         JOIN documents d ON d.id=p.document_id
         WHERE d.rel_path LIKE ?
@@ -628,24 +761,190 @@ def search_cached(selected_folder: Path, query: str) -> list[SearchResult]:
     """
     results: list[SearchResult] = []
     with db_connect() as conn:
-        rows = conn.execute(sql, (prefix + "%", qn, 1 if allow_compact else 0, qc)).fetchall()
+        rows = conn.execute(sql, (prefix + "%", qn, allow_compact, qc)).fetchall()
         for row in rows:
-            rp = row["rel_path"]
-            for line_no, snippet, boxes in _layout_matches(row["layout_json"], row["content"], query):
-                results.append(
-                    SearchResult(
-                        file_name=Path(rp).name,
-                        full_path=str(safe_path(rp)),
-                        relative_path=rp,
-                        page=int(row["page_number"]),
-                        line=line_no,
-                        source=row["source"],
-                        snippet=snippet or "Ocorrencia localizada nesta linha.",
-                        match_boxes=boxes,
-                    )
-                )
-    return results
+            results.extend(_row_to_results(row, query))
+    return _dedupe_results(results)
 
+
+def _read_deep_variants(raw: str) -> list[dict]:
+    try:
+        data = json.loads(raw or "[]")
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _deep_variant_matches(variant: dict, query: str) -> list[tuple[int, str, tuple[tuple[float, float, float, float], ...]]]:
+    content = str(variant.get("content") or "")
+    layout = json.dumps(variant.get("layout") or [], ensure_ascii=False, separators=(",", ":"))
+    return _layout_matches(layout, content, query)
+
+
+def _save_deep_variants(document_rel_path: str, page_number: int, variants: list[dict]) -> None:
+    payload = json.dumps(variants, ensure_ascii=False, separators=(",", ":"))
+    with db_connect() as conn:
+        conn.execute(
+            """
+            UPDATE pages SET deep_ocr_json=?
+            WHERE document_id=(SELECT id FROM documents WHERE rel_path=?) AND page_number=?
+            """,
+            (payload, document_rel_path, int(page_number)),
+        )
+
+
+def _deep_ocr_page(pdf_path: Path, page_number: int, existing: list[dict], query: str) -> tuple[list[dict], list[tuple[int, str, tuple[tuple[float, float, float, float], ...]]]]:
+    variants = list(existing)
+    # Reaproveita o OCR profundo existente primeiro.
+    for variant in variants:
+        matches = _deep_variant_matches(variant, query)
+        if matches:
+            return variants, matches
+
+    existing_psm = {int(v.get("psm") or 0) for v in variants}
+    with fitz.open(pdf_path) as doc:
+        page = doc[int(page_number) - 1]
+        for psm in (6, 11):
+            if psm in existing_psm:
+                continue
+            content, layout = _ocr_layout(page, scale=2.8 if psm == 6 else 3.0, psm=psm)
+            variant = {"version": DEEP_OCR_VERSION, "psm": psm, "content": content, "layout": layout}
+            variants.append(variant)
+            matches = _layout_matches(json.dumps(layout, ensure_ascii=False), content, query)
+            if matches:
+                return variants, matches
+    return variants, []
+
+
+def deep_search_folder(folder: Path, query: str, callback: ProgressCallback | None = None) -> list[SearchResult]:
+    """Pesquisa visual complementar usada quando a busca rapida nao encontra.
+
+    Ela nao polui a busca normal com OCR aproximado: o OCR profundo e consultado
+    somente com a mesma regra exata da pesquisa principal.
+    """
+    root = require_search_root()
+    prefix = "" if folder.resolve() == root else rel_path(folder).rstrip("/") + "/"
+    with db_connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact,
+                   p.layout_json, p.deep_ocr_json
+            FROM pages p JOIN documents d ON d.id=p.document_id
+            WHERE d.rel_path LIKE ?
+            ORDER BY d.rel_path COLLATE NOCASE, p.page_number
+            """,
+            (prefix + "%",),
+        ).fetchall()
+
+    results: list[SearchResult] = []
+    total = len(rows)
+    for idx, row in enumerate(rows, start=1):
+        if callback:
+            callback({"phase": "deep", "page_index": idx, "page_total_all": total,
+                      "file": Path(row["rel_path"]).name,
+                      "progress": 94 + (idx / max(1, total)) * 5})
+        variants = _read_deep_variants(row["deep_ocr_json"])
+        # Primeiro tenta qualquer variante ja cacheada.
+        matched = []
+        for variant in variants:
+            matched = _deep_variant_matches(variant, query)
+            if matched:
+                break
+        if not matched:
+            pdf_path = safe_path(row["rel_path"])
+            try:
+                variants, matched = _deep_ocr_page(pdf_path, int(row["page_number"]), variants, query)
+                _save_deep_variants(row["rel_path"], int(row["page_number"]), variants)
+            except Exception:
+                matched = []
+        for line_no, snippet, boxes in matched:
+            results.append(SearchResult(
+                file_name=Path(row["rel_path"]).name,
+                full_path=str(safe_path(row["rel_path"])),
+                relative_path=row["rel_path"],
+                page=int(row["page_number"]),
+                line=int(line_no),
+                source="OCR profundo",
+                snippet=snippet,
+                match_boxes=boxes,
+            ))
+    return _dedupe_results(results)
+
+
+def search_document_cached(pdf_path: str | Path, query: str) -> list[SearchResult]:
+    target = Path(pdf_path).resolve()
+    rp = rel_path(target)
+    results: list[SearchResult] = []
+    with db_connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact,
+                   p.layout_json, p.deep_ocr_json
+            FROM pages p JOIN documents d ON d.id=p.document_id
+            WHERE d.rel_path=? ORDER BY p.page_number
+            """,
+            (rp,),
+        ).fetchall()
+    for row in rows:
+        results.extend(_row_to_results(row, query))
+        for variant in _read_deep_variants(row["deep_ocr_json"]):
+            for line_no, snippet, boxes in _deep_variant_matches(variant, query):
+                results.append(SearchResult(
+                    file_name=target.name,
+                    full_path=str(target),
+                    relative_path=rp,
+                    page=int(row["page_number"]),
+                    line=int(line_no),
+                    source="OCR profundo",
+                    snippet=snippet,
+                    match_boxes=boxes,
+                ))
+    return _dedupe_results(results)
+
+
+def deep_search_document(pdf_path: str | Path, query: str, callback: ProgressCallback | None = None) -> list[SearchResult]:
+    target = Path(pdf_path).resolve()
+    rp = rel_path(target)
+    with db_connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact,
+                   p.layout_json, p.deep_ocr_json
+            FROM pages p JOIN documents d ON d.id=p.document_id
+            WHERE d.rel_path=? ORDER BY p.page_number
+            """,
+            (rp,),
+        ).fetchall()
+    results: list[SearchResult] = []
+    total = len(rows)
+    for idx, row in enumerate(rows, start=1):
+        if callback:
+            callback({"phase": "deep", "page_index": idx, "page_total_all": total,
+                      "file": target.name, "progress": (idx / max(1, total)) * 100})
+        variants = _read_deep_variants(row["deep_ocr_json"])
+        matched = []
+        for variant in variants:
+            matched = _deep_variant_matches(variant, query)
+            if matched:
+                break
+        if not matched:
+            try:
+                variants, matched = _deep_ocr_page(target, int(row["page_number"]), variants, query)
+                _save_deep_variants(rp, int(row["page_number"]), variants)
+            except Exception:
+                matched = []
+        for line_no, snippet, boxes in matched:
+            results.append(SearchResult(
+                file_name=target.name,
+                full_path=str(target),
+                relative_path=rp,
+                page=int(row["page_number"]),
+                line=int(line_no),
+                source="OCR profundo",
+                snippet=snippet,
+                match_boxes=boxes,
+            ))
+    return _dedupe_results(results)
 
 def search_folder(folder: Path, query: str, callback: ProgressCallback | None = None) -> tuple[list[SearchResult], dict]:
     root = require_search_root()
@@ -700,6 +999,12 @@ def search_folder(folder: Path, query: str, callback: ProgressCallback | None = 
     if callback:
         callback({"phase": "search", "progress": 94, "file_total": len(pdfs)})
     results = search_cached(folder, query)
+    stats["deep_search"] = False
+    if not results and pdfs:
+        stats["deep_search"] = True
+        if callback:
+            callback({"phase": "deep", "progress": 94, "file_total": len(pdfs), "page_index": 0, "page_total_all": 0})
+        results = deep_search_folder(folder, query, callback=callback)
     stats["elapsed"] = time.perf_counter() - started
     if callback:
         callback({"phase": "done", "progress": 100, "file_total": len(pdfs)})

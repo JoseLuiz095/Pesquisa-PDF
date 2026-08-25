@@ -39,7 +39,7 @@ def _read_version() -> str:
                     return value
         except OSError:
             continue
-    return "0.0.0"
+    return "1.6.0"
 
 
 __version__ = _read_version()

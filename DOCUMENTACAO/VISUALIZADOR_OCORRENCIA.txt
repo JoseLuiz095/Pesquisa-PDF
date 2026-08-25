@@ -1,31 +1,31 @@
-PESQUISA PDF - VISUALIZADOR DE OCORRENCIA
-=========================================
+VISUALIZADOR DE OCORRENCIAS - V1.6.0
+====================================
 
-A partir da v1.5.8, clicar em uma ocorrencia nao depende do navegador ou do Adobe.
+O Pesquisa PDF nao depende de Edge, Chrome ou Adobe para mostrar onde a
+informacao foi localizada. Ao clicar no resultado, o proprio aplicativo renderiza
+a pagina do PDF e usa as coordenadas extraidas do texto/OCR.
 
-COMO FUNCIONA
--------------
-1. PDF com texto:
-   - PyMuPDF extrai cada palavra e suas coordenadas na pagina.
+DESTAQUES
+---------
+- ocorrencia atual: verde;
+- outras ocorrencias da mesma pesquisa na pagina: amarelo;
+- o PDF original nao e alterado.
 
-2. PDF de imagem:
-   - Tesseract OCR extrai texto e coordenadas de cada palavra.
-   - As coordenadas sao convertidas para o sistema de coordenadas do PDF.
+ATALHOS FAMILIARES
+------------------
+Ctrl+F             pesquisar dentro do PDF
+Enter / F3         proxima ocorrencia
+Shift+Enter/F3     ocorrencia anterior
+Seta para cima     rolar para cima
+Seta para baixo    rolar para baixo
+Page Up/Page Down  rolar uma tela
+Seta esquerda/direita  rolagem horizontal
+Home/End           topo/fim da pagina renderizada
+Ctrl + / Ctrl -    zoom
+Esc                sair do campo de pesquisa ou fechar o visualizador
 
-3. Pesquisa:
-   - O resultado guarda pagina, linha e coordenadas da ocorrencia.
-
-4. Clique no resultado:
-   - O visualizador interno renderiza a pagina com PyMuPDF.
-   - A area encontrada recebe um destaque verde sem modificar o PDF.
-   - A janela rola automaticamente ate a regiao localizada.
-
-INDEPENDENCIA DE NAVEGADOR
---------------------------
-Nao e necessario Edge, Chrome, Firefox ou Adobe Reader para localizar a ocorrencia.
-O botao "Abrir no programa padrao" permanece apenas como opcao adicional.
-
-CACHE
------
-O formato do indice foi atualizado. A primeira pesquisa depois da atualizacao pode
-reprocessar PDFs ja indexados uma unica vez para armazenar as coordenadas.
+PDF IMAGEM / OCR
+----------------
+Se o texto normal nao localizar o termo, o sistema pode executar OCR profundo
+(psm 6 e psm 11) e guardar o resultado em cache. Isso melhora PDFs hibridos e
+paginas em que somente uma parte do conteudo possui camada de texto.

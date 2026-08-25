@@ -1,0 +1,30 @@
+PESQUISA EXATA E OCR COMPLEMENTAR - v1.6.0
+==========================================
+
+1. PESQUISA NUMERICA EXATA
+- "423" nao encontra "343423859" nem "1423".
+- "423" pode encontrar o valor "423,00" porque representam o mesmo valor.
+- "7043,51" encontra "7.043,51".
+- Codigos estruturados (CPF/CNPJ/conta) sao comparados como tokens completos.
+
+2. PESQUISA DE TEXTO
+- Termos curtos respeitam limites de palavra.
+- "PIX" nao encontra "PIXEL".
+- Frases sao localizadas como frases completas, ignorando maiusculas/minusculas e acentos.
+
+3. OCR COMPLEMENTAR
+A primeira etapa usa texto nativo do PDF ou o OCR ja indexado. Se nenhuma
+ocorrencia exata for encontrada, o sistema executa automaticamente uma segunda
+verificacao visual (OCR profundo) nas paginas da pasta selecionada. Isso cobre
+PDFs hibridos, nos quais existe algum texto tecnico extraivel, mas os valores
+visiveis fazem parte de uma imagem.
+
+4. VISUALIZADOR
+- Todas as ocorrencias da pesquisa no PDF sao marcadas.
+- A ocorrencia atual fica verde; outras ocorrencias da pagina ficam amarelas.
+- Ctrl+F: pesquisar dentro do PDF.
+- Enter/F3: proxima ocorrencia.
+- Shift+Enter/Shift+F3: ocorrencia anterior.
+- Setas para cima/baixo: rolar documento.
+- Page Up/Page Down: rolagem por pagina de tela.
+- Ctrl + / Ctrl -: zoom.

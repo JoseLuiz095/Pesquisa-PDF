@@ -10,7 +10,7 @@ $BuildDir = Join-Path $Root "SAIDA\BUILD"
 # uma nova versao nao cria outro venv de centenas de MB em Downloads.
 $BuildHome = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "PesquisaPDFBuild" } else { Join-Path $env:TEMP "PesquisaPDFBuild" }
 $BuildEnv = Join-Path $BuildHome "venv"
-$MinFreeBytes = 2GB
+$MinFreeBytes = 3GB
 
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 if (Test-Path $LogFile) { Remove-Item $LogFile -Force }
@@ -38,7 +38,7 @@ function Assert-FreeSpace([string]$Stage) {
     }
     if ($projectFree -lt $MinFreeBytes -or $buildFree -lt $MinFreeBytes) {
         Stop-WithError (
-            "Espaco livre insuficiente para $Stage. Libere pelo menos 2 GB no disco. " +
+            "Espaco livre insuficiente para $Stage. Libere pelo menos 3 GB no disco. " +
             "Apague pastas antigas PesquisaPDF_Desktop_V1_* em Downloads (principalmente .buildenv, SAIDA e RUNTIME) " +
             "e esvazie a Lixeira antes de tentar novamente."
         )
@@ -109,7 +109,7 @@ try {
     Remove-BuildArtifacts
     Assert-FreeSpace "iniciar o build"
 
-    Write-Host "[1/8] Preparando ambiente de compilacao..."
+    Write-Host "[1/10] Preparando ambiente de compilacao..."
     New-Item -ItemType Directory -Path $BuildHome -Force | Out-Null
     $py = Get-Command py.exe -ErrorAction SilentlyContinue
     $python = Get-Command python.exe -ErrorAction SilentlyContinue
@@ -124,17 +124,17 @@ try {
     & $buildPython -m pip install --disable-pip-version-check --no-cache-dir -q -r (Join-Path $Root "REQUISITOS\app.txt") -r (Join-Path $Root "REQUISITOS\build.txt")
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao instalar dependencias de compilacao." }
 
-    Write-Host "[2/8] Preparando OCR portatil compacto..."
+    Write-Host "[2/10] Preparando OCR portatil compacto..."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "FERRAMENTAS\preparar_ocr_portatil.ps1") -Quiet
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao preparar OCR portatil." }
 
     Assert-FreeSpace "compilar o executavel"
 
-    Write-Host "[3/8] Gerando metadados da versao..."
+    Write-Host "[3/10] Gerando metadados da versao..."
     & $buildPython (Join-Path $Root "INSTALADOR\gerar_version_info.py") *> $null
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao gerar metadados da versao." }
 
-    Write-Host "[4/8] Gerando PesquisaPDF.exe..."
+    Write-Host "[4/10] Gerando PesquisaPDF.exe..."
     New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
     New-Item -ItemType Directory -Path $AppDistDir -Force | Out-Null
     & $buildPython -m PyInstaller --noconfirm --clean --workpath $BuildDir --distpath $AppDistDir (Join-Path $Root "INSTALADOR\PesquisaPDF.spec")
@@ -142,7 +142,7 @@ try {
     $appExe = Join-Path $AppDistDir "PesquisaPDF\PesquisaPDF.exe"
     if (-not (Test-Path $appExe)) { Stop-WithError "PesquisaPDF.exe nao foi gerado em SAIDA\APP\PesquisaPDF." }
 
-    Write-Host "[5/8] Localizando Inno Setup 6..."
+    Write-Host "[5/10] Localizando Inno Setup 6..."
     $iscc = Find-InnoSetup
     if (-not $iscc -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
         Write-Host "Inno Setup nao localizado. Solicitando instalacao pelo winget..."
@@ -155,7 +155,7 @@ try {
 
     Assert-FreeSpace "gerar o instalador"
 
-    Write-Host "[6/8] Compilando PesquisaPDF-Setup.exe..."
+    Write-Host "[6/10] Compilando PesquisaPDF-Setup.exe..."
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
     $setup = Join-Path $ReleaseDir "PesquisaPDF-Setup.exe"
     $shaFile = Join-Path $ReleaseDir "PesquisaPDF-Setup.exe.sha256"
@@ -164,11 +164,41 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-WithError "O compilador do Inno Setup retornou erro." }
     if (-not (Test-Path $setup)) { Stop-WithError "PesquisaPDF-Setup.exe nao foi gerado em SAIDA\RELEASE." }
 
-    Write-Host "[7/8] Gerando SHA-256..."
+    Write-Host "[7/10] Gerando SHA-256..."
     $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
     Set-Content -Path $shaFile -Encoding ASCII -Value "$hash  PesquisaPDF-Setup.exe"
 
-    Write-Host "[8/8] Limpando temporarios do build..."
+    Assert-FreeSpace "gerar o pacote portatil"
+    Write-Host "[8/10] Montando versao portatil sem instalacao..."
+    $portableRoot = Join-Path $AppDistDir "PesquisaPDF"
+    $portableRuntime = Join-Path $portableRoot "runtime\tesseract"
+    New-Item -ItemType Directory -Path $portableRuntime -Force | Out-Null
+    Copy-Item -Path (Join-Path $Root "RUNTIME\tesseract\*") -Destination $portableRuntime -Recurse -Force
+    Copy-Item -Path (Join-Path $Root "VERSAO.txt") -Destination (Join-Path $portableRoot "VERSAO.txt") -Force
+    $portableReadme = @"
+PESQUISA PDF - VERSAO PORTATIL v$Version
+
+1. Extraia TODO o conteudo deste ZIP para uma pasta comum do usuario.
+2. Execute PesquisaPDF.exe.
+3. Nao precisa instalar Python, Tesseract ou usar usuario administrador.
+
+IMPORTANTE:
+- Nao execute arquivos da pasta _internal manualmente.
+- Mantenha a pasta runtime junto do PesquisaPDF.exe.
+- Para uso normal na empresa, o PesquisaPDF-Setup.exe continua sendo a opcao recomendada.
+"@
+    Set-Content -Path (Join-Path $portableRoot "LEIA-ME-USUARIO.txt") -Value $portableReadme -Encoding UTF8
+
+    Write-Host "[9/10] Compactando PesquisaPDF-Portatil..."
+    $portableZip = Join-Path $ReleaseDir "PesquisaPDF-Portatil-v$Version.zip"
+    $portableSha = "$portableZip.sha256"
+    Remove-Item $portableZip,$portableSha -Force -ErrorAction SilentlyContinue
+    Compress-Archive -Path (Join-Path $portableRoot "*") -DestinationPath $portableZip -CompressionLevel Optimal -Force
+    if (-not (Test-Path $portableZip)) { Stop-WithError "Falha ao gerar o pacote portatil." }
+    $portableHash = (Get-FileHash -Algorithm SHA256 $portableZip).Hash.ToLowerInvariant()
+    Set-Content -Path $portableSha -Encoding ASCII -Value "$portableHash  $(Split-Path $portableZip -Leaf)"
+
+    Write-Host "[10/10] Limpando temporarios do build..."
     # O instalador ja contem o aplicativo e o OCR. Mantemos apenas Setup + SHA.
     foreach ($path in @($BuildDir, (Join-Path $AppDistDir "PesquisaPDF"), (Join-Path $Root "RUNTIME\tesseract"))) {
         if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
@@ -180,11 +210,13 @@ try {
     Write-Host "============================================================"
     Write-Host "Instalador: $setup"
     Write-Host "SHA-256:   $shaFile"
-    Write-Host "Build env: $BuildEnv (reutilizado nas proximas versoes)"
+    Write-Host "Portatil:   $portableZip"
+    Write-Host "SHA port.:  $portableSha"
+    Write-Host "Build env:  $BuildEnv (reutilizado nas proximas versoes)"
     Write-Host "Log:       $LogFile"
     Write-Host ""
     Write-Host "Temporarios SAIDA\BUILD, SAIDA\APP e RUNTIME\tesseract foram removidos."
-    Write-Host "O usuario final precisa apenas do PesquisaPDF-Setup.exe."
+    Write-Host "Usuario final: use PesquisaPDF-Setup.exe; se instalacao for bloqueada, use PesquisaPDF-Portatil-v$Version.zip."
     Stop-Transcript | Out-Null
     exit 0
 }
