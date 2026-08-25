@@ -2,7 +2,10 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-cls
+set "SILENT=0"
+if /I "%~1"=="--silent" set "SILENT=1"
+
+if "%SILENT%"=="0" cls
 echo ============================================================
 echo Pesquisa PDF - Gerador do Instalador EXE
 echo ============================================================
@@ -15,5 +18,5 @@ echo.
 if not "%RC%"=="0" (
     echo Consulte tambem: LOGS\gerar_instalador.log
 )
-pause
+if "%SILENT%"=="0" pause
 exit /b %RC%

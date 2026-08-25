@@ -4,76 +4,97 @@ PESQUISA PDF - ATUALIZACOES PELO GITHUB
 Repositorio oficial:
 https://github.com/JoseLuiz095/Pesquisa-PDF.git
 
-IMPORTANTE
-----------
-Um git push envia apenas o codigo-fonte para a branch main.
-O aplicativo NAO usa a branch main como pacote de atualizacao.
+MODELO DE ATUALIZACAO
+---------------------
+A partir da V1.5.7 o fluxo segue o mesmo principio usado no projeto
+Automacao Agilize:
 
-O atualizador consulta a ultima RELEASE do GitHub e espera exatamente:
+1. A branch main guarda o codigo-fonte.
+2. A atualizacao dos usuarios NAO depende do VERSAO.txt da branch main.
+3. O aplicativo consulta SOMENTE a ultima GitHub Release:
 
-  PesquisaPDF-Setup.exe
-  PesquisaPDF-Setup.exe.sha256
+   https://github.com/JoseLuiz095/Pesquisa-PDF/releases/latest
 
-Por isso, somente fazer:
+4. A Release precisa conter exatamente:
 
-  git add .
-  git commit
-  git push
+   PesquisaPDF-Setup.exe
+   PesquisaPDF-Setup.exe.sha256
 
-nao publica uma atualizacao instalavel.
+Se nao existe Release, nao existe atualizacao anunciada ao aplicativo.
 
-PUBLICACAO MAIS SIMPLES
------------------------
-Basta dar duplo clique em:
+IMPORTANTE SOBRE O LINK DA RELEASE
+----------------------------------
+O endereco:
+
+  https://github.com/JoseLuiz095/Pesquisa-PDF/releases/tag/vX.Y.Z
+
+so passa a existir DEPOIS que a Release e criada. Fazer apenas git push nao cria
+esse endereco.
+
+PUBLICAR UMA NOVA VERSAO
+------------------------
+Use:
 
   PUBLICAR_NOVA_VERSAO.bat
 
-O script sugere automaticamente a versao indicada em VERSAO.txt.
-Exemplo:
+ou diretamente:
 
-  Informe a versao que deseja publicar [1.5.3]:
+  FERRAMENTAS\07_PUBLICAR_VERSAO.bat
 
-Pressione ENTER para aceitar ou digite outra versao.
-
-Tambem continua sendo possivel executar pelo terminal:
-
-  PUBLICAR_NOVA_VERSAO.bat 1.5.4
-
-O publicador faz automaticamente:
-1. prepara/conecta o repositorio Git local ao origin correto;
-2. atualiza VERSAO.txt;
+O publicador:
+1. pede a versao;
+2. atualiza VERSAO.txt local;
 3. gera PesquisaPDF.exe;
 4. gera PesquisaPDF-Setup.exe;
-5. gera o SHA-256;
-6. faz commit e push da branch main;
-7. cria ou atualiza a Release vX.Y.Z;
-8. envia EXE + SHA-256;
-9. marca a Release como latest;
-10. confirma os dois assets publicados.
+5. gera PesquisaPDF-Setup.exe.sha256;
+6. tenta sincronizar o codigo-fonte com origin/main;
+7. se o git push falhar, mostra AVISO e CONTINUA;
+8. cria/atualiza a GitHub Release pelo GitHub CLI;
+9. envia Setup.exe + SHA-256;
+10. valida os dois assets publicados.
 
-Ao final, o aplicativo passa a enxergar a versao pelo endpoint releases/latest.
+Esse comportamento e proposital: uma falha de git push nao impede a tentativa de
+publicar a Release, igual ao fluxo da Automacao Agilize.
 
-LOG DE PUBLICACAO
------------------
-Se algo falhar, consulte:
+GITHUB CLI
+----------
+A Release e criada pelo GitHub CLI (gh), nao pelo git push.
+O git e usado para o codigo-fonte; o gh e usado para Releases e assets.
 
-  LOGS\publicar_versao.log
+DIAGNOSTICOS
+------------
+Configurar/verificar remote:
+
+  FERRAMENTAS\06_CONFIGURAR_GITHUB.bat
+
+Testar o atualizador local:
+
+  FERRAMENTAS\08_TESTAR_ATUALIZACAO.bat
+
+Diagnosticar Git + GitHub CLI + API + Releases:
+
+  FERRAMENTAS\11_DIAGNOSTICAR_GITHUB.bat
+
+LOG DO ATUALIZADOR DO APP
+-------------------------
+
+  %LOCALAPPDATA%\PesquisaPDF\logs\update.log
+
+ERRO DE REDE NO GIT PUSH
+------------------------
+Se aparecer algo como:
+
+  Failed to connect to github.com port 443
+
+isso e uma falha de conectividade/proxy/firewall/VPN e nao uma falha do build.
+Na V1.5.7 esse erro deixa de encerrar o publicador. O script continua para tentar
+criar a Release com o GitHub CLI.
+
+Se o GitHub CLI tambem nao conseguir acessar a API, execute:
+
+  FERRAMENTAS\11_DIAGNOSTICAR_GITHUB.bat
 
 VERSAO INSTALADA
 ----------------
-A partir da V1.5.3 o instalador grava VERSAO.txt ao lado do executavel e o
-aplicativo tambem reconhece o arquivo interno do PyInstaller. Isso evita a
-exibicao incorreta de v0.0.0.
-
-V1.5.4 - CORRECAO DO PUBLICADOR
-------------------------------
-O publicador agora funciona tambem em uma pasta extraida de ZIP sem remoto Git configurado.
-Ele usa 'git remote' para detectar o origin sem provocar erro no PowerShell 5.1.
-A verificacao da existencia de Releases tambem usa 'gh release list', evitando falha esperada de 'gh release view'.
-
-Fluxo recomendado:
-1. Extraia a versao em uma pasta nova.
-2. Execute PUBLICAR_NOVA_VERSAO.bat.
-3. Pressione Enter para aceitar a versao sugerida ou informe outra no formato X.Y.Z.
-4. Aguarde a geracao do instalador, push da main e criacao da Release.
-5. Confirme no GitHub que a Release contem PesquisaPDF-Setup.exe e PesquisaPDF-Setup.exe.sha256.
+VERSAO.txt e empacotado junto do aplicativo para informar a versao LOCAL.
+Ele nao e usado como fonte remota de atualizacao.

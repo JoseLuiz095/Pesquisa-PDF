@@ -10,11 +10,10 @@ function Find-Tesseract {
     $command = Get-Command tesseract.exe -ErrorAction SilentlyContinue
     if ($command) { return $command.Source }
 
-    $candidates = @(
-        (Join-Path $env:ProgramFiles "Tesseract-OCR\tesseract.exe"),
-        (Join-Path ${env:ProgramFiles(x86)} "Tesseract-OCR\tesseract.exe"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR\tesseract.exe")
-    ) | Where-Object { $_ }
+    $candidates = @()
+    if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles "Tesseract-OCR\tesseract.exe") }
+    if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} "Tesseract-OCR\tesseract.exe") }
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Tesseract-OCR\tesseract.exe") }
 
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
@@ -46,15 +45,17 @@ if (-not $tesseractExe) {
 }
 
 $sourceDir = Split-Path -Parent $tesseractExe
-Write-Host "Copiando runtime OCR de `"$sourceDir`"..."
+Write-Host "Preparando runtime OCR compacto de `"$sourceDir`"..."
 
 if (Test-Path $RuntimeDir) {
     Remove-Item $RuntimeDir -Recurse -Force
 }
 New-Item -ItemType Directory -Path $RuntimeDir -Force | Out-Null
 
-Get-ChildItem -LiteralPath $sourceDir -Force | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $RuntimeDir -Recurse -Force
+# Copia somente os arquivos do diretorio principal (EXE/DLLs). Evita copiar
+# documentacao, idiomas e diretorios que nao sao usados pelo aplicativo.
+Get-ChildItem -LiteralPath $sourceDir -Force -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $RuntimeDir -Force
 }
 
 $runtimeExe = Join-Path $RuntimeDir "tesseract.exe"
@@ -64,26 +65,38 @@ if (-not (Test-Path $runtimeExe)) {
 
 $tessdata = Join-Path $RuntimeDir "tessdata"
 New-Item -ItemType Directory -Path $tessdata -Force | Out-Null
+$sourceTessdata = Join-Path $sourceDir "tessdata"
 
-$eng = Join-Path $tessdata "eng.traineddata"
-$por = Join-Path $tessdata "por.traineddata"
-$ProgressPreference = "SilentlyContinue"
-if (-not (Test-Path $eng)) {
-    Write-Host "Baixando idioma OCR ingles..."
-    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata" -OutFile $eng
-}
-if (-not (Test-Path $por)) {
-    Write-Host "Baixando idioma OCR portugues..."
+function Copy-Or-DownloadLanguage {
+    param(
+        [string]$Name,
+        [string]$Url,
+        [switch]$Optional
+    )
+    $dest = Join-Path $tessdata $Name
+    $src = Join-Path $sourceTessdata $Name
+    if (Test-Path -LiteralPath $src) {
+        Copy-Item -LiteralPath $src -Destination $dest -Force
+        return
+    }
     try {
-        Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/por.traineddata" -OutFile $por
-    } catch {
-        Write-Warning "Nao foi possivel baixar por.traineddata. OCR continuara com ingles."
+        $ProgressPreference = "SilentlyContinue"
+        Invoke-WebRequest -UseBasicParsing $Url -OutFile $dest
+    }
+    catch {
+        if (-not $Optional) { throw }
+        Write-Warning "Nao foi possivel obter $Name."
     }
 }
+
+Copy-Or-DownloadLanguage -Name "eng.traineddata" -Url "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata"
+Copy-Or-DownloadLanguage -Name "por.traineddata" -Url "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/por.traineddata" -Optional
 
 & $runtimeExe --version *> $null
 if ($LASTEXITCODE -ne 0) {
     throw "O Tesseract copiado nao conseguiu iniciar."
 }
 
-Write-Host "OCR portatil preparado com sucesso em RUNTIME\tesseract."
+$runtimeBytes = (Get-ChildItem -LiteralPath $RuntimeDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$runtimeMB = [math]::Round($runtimeBytes / 1MB, 1)
+Write-Host "OCR portatil preparado com sucesso em RUNTIME\tesseract ($runtimeMB MB)."

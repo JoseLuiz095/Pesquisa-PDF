@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import configparser
+import json
 import hashlib
 import os
 import platform
@@ -76,6 +77,7 @@ IGNORED_DIRS = {
 }
 
 ProgressCallback = Callable[[dict], None]
+INDEX_VERSION = 2
 
 
 @dataclass
@@ -87,6 +89,7 @@ class SearchResult:
     line: int
     source: str
     snippet: str
+    match_boxes: tuple[tuple[float, float, float, float], ...] = ()
 
 
 def _db_path_for_root(root: Path) -> Path:
@@ -160,7 +163,8 @@ def init_db() -> None:
                 mtime_ns INTEGER NOT NULL,
                 page_count INTEGER NOT NULL DEFAULT 0,
                 indexed_at REAL NOT NULL,
-                last_error TEXT
+                last_error TEXT,
+                index_version INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS pages (
@@ -171,6 +175,7 @@ def init_db() -> None:
                 content TEXT NOT NULL,
                 normalized TEXT NOT NULL,
                 compact TEXT NOT NULL,
+                layout_json TEXT NOT NULL DEFAULT '[]',
                 UNIQUE(document_id, page_number),
                 FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
             );
@@ -179,6 +184,12 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_pages_document ON pages(document_id);
             """
         )
+        document_cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)")}
+        if "index_version" not in document_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN index_version INTEGER NOT NULL DEFAULT 1")
+        page_cols = {row[1] for row in conn.execute("PRAGMA table_info(pages)")}
+        if "layout_json" not in page_cols:
+            conn.execute("ALTER TABLE pages ADD COLUMN layout_json TEXT NOT NULL DEFAULT '[]'")
 
 
 def detect_tesseract() -> str | None:
@@ -291,20 +302,121 @@ def list_pdf_files(folder: Path) -> list[Path]:
     return sorted(files, key=lambda p: str(p).casefold())
 
 
-def _extract_ocr(page: fitz.Page) -> str:
+def _bbox_union(boxes: list[tuple[float, float, float, float]]) -> tuple[float, float, float, float]:
+    if not boxes:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (
+        min(b[0] for b in boxes),
+        min(b[1] for b in boxes),
+        max(b[2] for b in boxes),
+        max(b[3] for b in boxes),
+    )
+
+
+def _native_layout(page: fitz.Page) -> tuple[str, list[dict]]:
+    groups: dict[tuple[int, int], list[dict]] = {}
+    order: list[tuple[int, int]] = []
+    for item in page.get_text("words", sort=True) or []:
+        if len(item) < 8:
+            continue
+        x0, y0, x1, y1, text, block_no, line_no, word_no = item[:8]
+        text = str(text).strip()
+        if not text:
+            continue
+        key = (int(block_no), int(line_no))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append({
+            "text": text,
+            "bbox": [float(x0), float(y0), float(x1), float(y1)],
+            "word": int(word_no),
+        })
+
+    lines: list[dict] = []
+    for number, key in enumerate(order, start=1):
+        words = sorted(groups[key], key=lambda w: w.get("word", 0))
+        text = " ".join(w["text"] for w in words).strip()
+        boxes = [tuple(w["bbox"]) for w in words]
+        lines.append({
+            "line": number,
+            "text": text,
+            "bbox": list(_bbox_union(boxes)),
+            "words": [{"text": w["text"], "bbox": w["bbox"]} for w in words],
+        })
+    content = "\n".join(line["text"] for line in lines if line["text"])
+    return content, lines
+
+
+def _ocr_layout(page: fitz.Page) -> tuple[str, list[dict]]:
     if not TESSERACT_PATH:
         raise RuntimeError(
-            "Este PDF precisa de OCR, mas o Tesseract OCR nao foi encontrado. Execute INSTALAR.bat."
+            "Este PDF precisa de OCR, mas o Tesseract OCR nao foi encontrado. Instale/repare o aplicativo."
         )
     matrix = fitz.Matrix(2.2, 2.2)
     pix = page.get_pixmap(matrix=matrix, alpha=False)
     mode = "RGB" if pix.n >= 3 else "L"
     image = Image.frombytes(mode, [pix.width, pix.height], pix.samples)
-    return pytesseract.image_to_string(
+    data = pytesseract.image_to_data(
         image,
         lang=OCR_LANGUAGE or None,
         config="--oem 3 --psm 6 -c preserve_interword_spaces=1",
+        output_type=pytesseract.Output.DICT,
     )
+
+    sx = float(page.rect.width) / max(1, pix.width)
+    sy = float(page.rect.height) / max(1, pix.height)
+    ox = float(page.rect.x0)
+    oy = float(page.rect.y0)
+    groups: dict[tuple[int, int, int], list[dict]] = {}
+    order: list[tuple[int, int, int]] = []
+    count = len(data.get("text", []))
+    for i in range(count):
+        text = str(data["text"][i] or "").strip()
+        if not text:
+            continue
+        try:
+            conf = float(data.get("conf", [0] * count)[i])
+        except Exception:
+            conf = 0.0
+        if conf < -0.5:
+            continue
+        key = (
+            int(data.get("block_num", [0] * count)[i]),
+            int(data.get("par_num", [0] * count)[i]),
+            int(data.get("line_num", [0] * count)[i]),
+        )
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        left = float(data["left"][i])
+        top = float(data["top"][i])
+        width = float(data["width"][i])
+        height = float(data["height"][i])
+        groups[key].append({
+            "text": text,
+            "bbox": [
+                ox + left * sx,
+                oy + top * sy,
+                ox + (left + width) * sx,
+                oy + (top + height) * sy,
+            ],
+            "word": int(data.get("word_num", [0] * count)[i]),
+        })
+
+    lines: list[dict] = []
+    for number, key in enumerate(order, start=1):
+        words = sorted(groups[key], key=lambda w: w.get("word", 0))
+        text = " ".join(w["text"] for w in words).strip()
+        boxes = [tuple(w["bbox"]) for w in words]
+        lines.append({
+            "line": number,
+            "text": text,
+            "bbox": list(_bbox_union(boxes)),
+            "words": [{"text": w["text"], "bbox": w["bbox"]} for w in words],
+        })
+    content = "\n".join(line["text"] for line in lines if line["text"])
+    return content, lines
 
 
 def _is_current(pdf_path: Path) -> bool:
@@ -312,7 +424,7 @@ def _is_current(pdf_path: Path) -> bool:
     relative = rel_path(pdf_path)
     with db_connect() as conn:
         row = conn.execute(
-            "SELECT size, mtime_ns, page_count FROM documents WHERE rel_path=?",
+            "SELECT size, mtime_ns, page_count, index_version FROM documents WHERE rel_path=?",
             (relative,),
         ).fetchone()
     return bool(
@@ -320,6 +432,7 @@ def _is_current(pdf_path: Path) -> bool:
         and row["size"] == stat.st_size
         and row["mtime_ns"] == stat.st_mtime_ns
         and row["page_count"] > 0
+        and int(row["index_version"] or 0) == INDEX_VERSION
     )
 
 
@@ -329,7 +442,7 @@ def index_document(pdf_path: Path, page_callback: ProgressCallback | None = None
     if _is_current(pdf_path):
         return {"cached": True, "pages": 0, "native": 0, "ocr": 0}
 
-    extracted: list[tuple[int, str, str, str, str]] = []
+    extracted: list[tuple[int, str, str, str, str, str]] = []
     native_count = 0
     ocr_count = 0
 
@@ -341,26 +454,32 @@ def index_document(pdf_path: Path, page_callback: ProgressCallback | None = None
                     page_callback({"page": idx, "pages": total_pages})
                 native = page.get_text("text", sort=True) or ""
                 if has_useful_native_text(native):
-                    content = native
+                    content, layout = _native_layout(page)
+                    if not content.strip():
+                        content = native
+                        layout = []
                     source = "Texto"
                     native_count += 1
                 else:
-                    content = _extract_ocr(page)
+                    content, layout = _ocr_layout(page)
                     source = "OCR"
                     ocr_count += 1
-                extracted.append((idx, source, content, normalize_text(content), compact_text(content)))
+                extracted.append((
+                    idx, source, content, normalize_text(content), compact_text(content),
+                    json.dumps(layout, ensure_ascii=False, separators=(",", ":")),
+                ))
     except Exception as exc:
         with db_connect() as conn:
             row = conn.execute("SELECT id FROM documents WHERE rel_path=?", (relative,)).fetchone()
             if row:
                 conn.execute(
-                    "UPDATE documents SET size=?,mtime_ns=?,page_count=0,indexed_at=?,last_error=? WHERE id=?",
-                    (stat.st_size, stat.st_mtime_ns, time.time(), str(exc), row["id"]),
+                    "UPDATE documents SET size=?,mtime_ns=?,page_count=0,indexed_at=?,last_error=?,index_version=? WHERE id=?",
+                    (stat.st_size, stat.st_mtime_ns, time.time(), str(exc), INDEX_VERSION, row["id"]),
                 )
             else:
                 conn.execute(
-                    "INSERT INTO documents(rel_path,size,mtime_ns,page_count,indexed_at,last_error) VALUES(?,?,?,?,?,?)",
-                    (relative, stat.st_size, stat.st_mtime_ns, 0, time.time(), str(exc)),
+                    "INSERT INTO documents(rel_path,size,mtime_ns,page_count,indexed_at,last_error,index_version) VALUES(?,?,?,?,?,?,?)",
+                    (relative, stat.st_size, stat.st_mtime_ns, 0, time.time(), str(exc), INDEX_VERSION),
                 )
         raise
 
@@ -370,17 +489,17 @@ def index_document(pdf_path: Path, page_callback: ProgressCallback | None = None
             document_id = int(row["id"])
             conn.execute("DELETE FROM pages WHERE document_id=?", (document_id,))
             conn.execute(
-                "UPDATE documents SET size=?,mtime_ns=?,page_count=?,indexed_at=?,last_error=NULL WHERE id=?",
-                (stat.st_size, stat.st_mtime_ns, len(extracted), time.time(), document_id),
+                "UPDATE documents SET size=?,mtime_ns=?,page_count=?,indexed_at=?,last_error=NULL,index_version=? WHERE id=?",
+                (stat.st_size, stat.st_mtime_ns, len(extracted), time.time(), INDEX_VERSION, document_id),
             )
         else:
             cur = conn.execute(
-                "INSERT INTO documents(rel_path,size,mtime_ns,page_count,indexed_at,last_error) VALUES(?,?,?,?,?,NULL)",
-                (relative, stat.st_size, stat.st_mtime_ns, len(extracted), time.time()),
+                "INSERT INTO documents(rel_path,size,mtime_ns,page_count,indexed_at,last_error,index_version) VALUES(?,?,?,?,?,NULL,?)",
+                (relative, stat.st_size, stat.st_mtime_ns, len(extracted), time.time(), INDEX_VERSION),
             )
             document_id = int(cur.lastrowid)
         conn.executemany(
-            "INSERT INTO pages(document_id,page_number,source,content,normalized,compact) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO pages(document_id,page_number,source,content,normalized,compact,layout_json) VALUES(?,?,?,?,?,?,?)",
             [(document_id, *item) for item in extracted],
         )
 
@@ -393,28 +512,102 @@ def _line_matches(content: str, query: str) -> list[tuple[int, str]]:
     allow_compact = len(qc) >= 4
     lines = content.splitlines() or [content]
     matches: list[tuple[int, str]] = []
-
     for number, line in enumerate(lines, start=1):
         cleaned = line.strip()
         if not cleaned:
             continue
         ln = normalize_text(cleaned)
-        direct_match = bool(qn and qn in ln)
-        compact_match = bool(allow_compact and qc in compact_text(cleaned))
-        if direct_match or compact_match:
+        if (qn and qn in ln) or (allow_compact and qc in compact_text(cleaned)):
             matches.append((number, cleaned))
-
     if matches:
         return matches
-
-    # Fallback for phrases broken by PDF/OCR line wrapping.
     normalized_page = normalize_text(content)
     compact_page = compact_text(content)
     if (qn and qn in normalized_page) or (allow_compact and qc in compact_page):
         for number, line in enumerate(lines, start=1):
             if line.strip():
                 return [(number, line.strip())]
+    return []
 
+
+def _match_word_boxes(line: dict, query: str) -> tuple[tuple[float, float, float, float], ...]:
+    words = list(line.get("words") or [])
+    if not words:
+        bbox = line.get("bbox") or []
+        return (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
+
+    qn = normalize_text(query)
+    qc = compact_text(query)
+    allow_compact = len(qc) >= 4
+
+    # Primeiro tenta localizar dentro de uma unica palavra. Isso cobre valores
+    # como 7043,51 -> 7.043,51 e codigos sem pontuacao.
+    for word in words:
+        text = str(word.get("text") or "")
+        wn = normalize_text(text)
+        wc = compact_text(text)
+        if (qn and qn in wn) or (allow_compact and qc in wc):
+            bbox = word.get("bbox") or []
+            if len(bbox) == 4:
+                return (tuple(map(float, bbox)),)
+
+    # Depois tenta sequencias de palavras para pesquisas compostas.
+    max_span = min(12, len(words))
+    for start in range(len(words)):
+        parts: list[str] = []
+        boxes: list[tuple[float, float, float, float]] = []
+        for end in range(start, min(len(words), start + max_span)):
+            parts.append(str(words[end].get("text") or ""))
+            bbox = words[end].get("bbox") or []
+            if len(bbox) == 4:
+                boxes.append(tuple(map(float, bbox)))
+            joined = " ".join(parts)
+            jn = normalize_text(joined)
+            jc = compact_text(joined)
+            if (qn and qn in jn) or (allow_compact and qc in jc):
+                return tuple(boxes)
+            # Evita crescer indefinidamente quando ja passou bastante do termo.
+            if qc and len(jc) > max(len(qc) * 3, len(qc) + 30):
+                break
+
+    bbox = line.get("bbox") or []
+    return (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
+
+
+def _layout_matches(layout_json: str, content: str, query: str) -> list[tuple[int, str, tuple[tuple[float, float, float, float], ...]]]:
+    try:
+        layout = json.loads(layout_json or "[]")
+    except Exception:
+        layout = []
+    if not isinstance(layout, list) or not layout:
+        return [(line, snippet, ()) for line, snippet in _line_matches(content, query)]
+
+    qn = normalize_text(query)
+    qc = compact_text(query)
+    allow_compact = len(qc) >= 4
+    matches = []
+    for idx, line in enumerate(layout, start=1):
+        text = str(line.get("text") or "").strip()
+        if not text:
+            continue
+        ln = normalize_text(text)
+        if (qn and qn in ln) or (allow_compact and qc in compact_text(text)):
+            line_no = int(line.get("line") or idx)
+            matches.append((line_no, text, _match_word_boxes(line, query)))
+    if matches:
+        return matches
+
+    # Fallback de pagina: preserva a ocorrencia e ao menos destaca a linha mais
+    # proxima, caso o OCR tenha quebrado o termo entre linhas.
+    normalized_page = normalize_text(content)
+    compact_page = compact_text(content)
+    if (qn and qn in normalized_page) or (allow_compact and qc in compact_page):
+        for idx, line in enumerate(layout, start=1):
+            text = str(line.get("text") or "").strip()
+            if text:
+                bbox = line.get("bbox") or []
+                boxes = (tuple(map(float, bbox)),) if len(bbox) == 4 else ()
+                return [(int(line.get("line") or idx), text, boxes)]
     return []
 
 
@@ -426,7 +619,7 @@ def search_cached(selected_folder: Path, query: str) -> list[SearchResult]:
     allow_compact = len(qc) >= 4
 
     sql = """
-        SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact
+        SELECT d.rel_path, p.page_number, p.source, p.content, p.normalized, p.compact, p.layout_json
         FROM pages p
         JOIN documents d ON d.id=p.document_id
         WHERE d.rel_path LIKE ?
@@ -438,7 +631,7 @@ def search_cached(selected_folder: Path, query: str) -> list[SearchResult]:
         rows = conn.execute(sql, (prefix + "%", qn, 1 if allow_compact else 0, qc)).fetchall()
         for row in rows:
             rp = row["rel_path"]
-            for line_no, snippet in _line_matches(row["content"], query):
+            for line_no, snippet, boxes in _layout_matches(row["layout_json"], row["content"], query):
                 results.append(
                     SearchResult(
                         file_name=Path(rp).name,
@@ -448,6 +641,7 @@ def search_cached(selected_folder: Path, query: str) -> list[SearchResult]:
                         line=line_no,
                         source=row["source"],
                         snippet=snippet or "Ocorrencia localizada nesta linha.",
+                        match_boxes=boxes,
                     )
                 )
     return results

@@ -30,3 +30,24 @@ Se ainda nao localizar, tenta winget e repete a deteccao.
 DIAGNOSTICO
 Execute FERRAMENTAS\DIAGNOSTICO_BUILD.bat para listar Python, Tesseract,
 ISCC.exe, Git e GitHub CLI encontrados na maquina.
+
+V1.5.7 - CONTROLE DE ESPACO EM DISCO
+------------------------------------
+O ambiente Python de build nao fica mais dentro do ZIP/pasta da versao.
+Ele e reutilizado em:
+%LOCALAPPDATA%\PesquisaPDFBuild\venv
+
+Antes de compilar, o gerador:
+- remove SAIDA\BUILD e SAIDA\APP antigos;
+- remove .buildenv legado da pasta atual;
+- verifica se existem pelo menos 2 GB livres;
+- usa pip sem cache;
+- prepara um Tesseract portatil compacto (somente binarios + por/eng);
+- apos gerar Setup + SHA, remove SAIDA\BUILD, SAIDA\APP e RUNTIME\tesseract.
+
+Se aparecer mensagem de pouco espaco, remova pastas antigas extraidas do
+PesquisaPDF em Downloads e esvazie a Lixeira. As versoes antigas que ja foram
+usadas para build podem conter .buildenv, SAIDA e RUNTIME grandes.
+
+Limpeza manual da pasta atual:
+FERRAMENTAS\LIMPAR_TEMPORARIOS_BUILD.bat

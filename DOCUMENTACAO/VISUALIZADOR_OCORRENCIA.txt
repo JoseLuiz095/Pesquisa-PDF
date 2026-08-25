@@ -1,0 +1,31 @@
+PESQUISA PDF - VISUALIZADOR DE OCORRENCIA
+=========================================
+
+A partir da v1.5.8, clicar em uma ocorrencia nao depende do navegador ou do Adobe.
+
+COMO FUNCIONA
+-------------
+1. PDF com texto:
+   - PyMuPDF extrai cada palavra e suas coordenadas na pagina.
+
+2. PDF de imagem:
+   - Tesseract OCR extrai texto e coordenadas de cada palavra.
+   - As coordenadas sao convertidas para o sistema de coordenadas do PDF.
+
+3. Pesquisa:
+   - O resultado guarda pagina, linha e coordenadas da ocorrencia.
+
+4. Clique no resultado:
+   - O visualizador interno renderiza a pagina com PyMuPDF.
+   - A area encontrada recebe um destaque verde sem modificar o PDF.
+   - A janela rola automaticamente ate a regiao localizada.
+
+INDEPENDENCIA DE NAVEGADOR
+--------------------------
+Nao e necessario Edge, Chrome, Firefox ou Adobe Reader para localizar a ocorrencia.
+O botao "Abrir no programa padrao" permanece apenas como opcao adicional.
+
+CACHE
+-----
+O formato do indice foi atualizado. A primeira pesquisa depois da atualizacao pode
+reprocessar PDFs ja indexados uma unica vez para armazenar as coordenadas.

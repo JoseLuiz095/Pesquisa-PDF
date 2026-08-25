@@ -10,7 +10,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
-from pesquisa_pdf_app import engine, updater
+from pesquisa_pdf_app import engine, updater, viewer
 from pesquisa_pdf_app.version import APP_NAME, GITHUB_URL, __version__
 
 def _resource_path(*parts: str) -> Path:
@@ -931,10 +931,12 @@ class PdfSearchApp(tk.Tk):
         if not result:
             return
         try:
-            method = engine.open_pdf_at_occurrence(result.full_path, page=result.page, query=self.last_query)
-            self.status_var.set(f"Abrindo {result.file_name} - p\u00e1gina {result.page} - linha {result.line} ({method})")
+            viewer.open_occurrence(self, result, query=self.last_query)
+            self.status_var.set(
+                f"Ocorrencia aberta: {result.file_name} - pagina {result.page} - linha {result.line}"
+            )
         except Exception as exc:
-            messagebox.showerror("Abrir ocorr\u00eancia", str(exc))
+            messagebox.showerror("Abrir ocorrencia", str(exc))
 
     def _open_root_folder(self) -> None:
         if engine.SEARCH_ROOT is None:

@@ -1,3 +1,3 @@
 @echo off
-call "%~dp0FERRAMENTAS\configurar_github.bat"
+call "%~dp0FERRAMENTAS\06_CONFIGURAR_GITHUB.bat"
 exit /b %ERRORLEVEL%

@@ -1,72 +1,77 @@
-PESQUISA PDF - DESKTOP V1.5.3
-==============================
+PESQUISA PDF - V1.5.8
+=====================
 
-ESTRUTURA DO PROJETO
+Aplicativo desktop para localizar valores e textos em PDFs, incluindo PDFs
+escaneados por OCR.
 
-PesquisaPDF_Desktop_V1_5_3\
-|
-|-- APP\                        Codigo-fonte do aplicativo
-|-- CONFIG\                     Arquivos modelo de configuracao
-|-- DOCUMENTACAO\               Manuais do projeto
-|-- FERRAMENTAS\                Build, GitHub, OCR e diagnostico
-|-- INSTALADOR\                 PyInstaller + Inno Setup
-|-- LOGS\                       Logs de compilacao/publicacao
-|-- RECURSOS\                   Icone oficial do aplicativo
-|-- REQUISITOS\                 Dependencias Python
-|-- RUNTIME\                    Runtime OCR portatil
-|-- SAIDA\                      Aplicativo, build e Release final
-|-- GERAR_INSTALADOR_EXE.bat
-|-- INICIAR_DESENVOLVIMENTO.bat
-|-- CONFIGURAR_GITHUB_PRIMEIRA_VEZ.bat
-|-- PUBLICAR_NOVA_VERSAO.bat
-`-- VERSAO.txt
+PASTAS PRINCIPAIS
+-----------------
+APP           codigo do aplicativo
+CONFIG        configuracoes de exemplo
+DOCUMENTACAO  instrucoes
+FERRAMENTAS   scripts de desenvolvimento/publicacao
+INSTALADOR    PyInstaller e Inno Setup
+LOGS          logs de build/publicacao
+RECURSOS      icone do aplicativo
+REQUISITOS    dependencias Python
+RUNTIME       Tesseract OCR portatil
+SAIDA         build e instalador final
 
-ICONE UNIFICADO
----------------
-O mesmo icone PDF + lupa e usado em:
-- cabecalho do aplicativo;
-- barra de titulo;
-- barra de tarefas;
-- PesquisaPDF.exe;
-- atalhos do Windows;
-- PesquisaPDF-Setup.exe.
+USO EM DESENVOLVIMENTO
+----------------------
+INICIAR_DESENVOLVIMENTO.bat
 
-INSTALADOR
-----------
-Execute:
-
-  GERAR_INSTALADOR_EXE.bat
+GERAR INSTALADOR
+----------------
+GERAR_INSTALADOR_EXE.bat
 
 Resultado:
+SAIDA\RELEASE\PesquisaPDF-Setup.exe
+SAIDA\RELEASE\PesquisaPDF-Setup.exe.sha256
 
-  SAIDA\RELEASE\PesquisaPDF-Setup.exe
-  SAIDA\RELEASE\PesquisaPDF-Setup.exe.sha256
+GITHUB - PRIMEIRA CONFIGURACAO
+-----------------------------
+CONFIGURAR_GITHUB_PRIMEIRA_VEZ.bat
 
-ATUALIZACOES
-------------
-Nao use somente git push para publicar uma atualizacao. O aplicativo procura
-uma GitHub Release contendo o instalador e o SHA-256.
+PUBLICAR NOVA VERSAO
+--------------------
+PUBLICAR_NOVA_VERSAO.bat
 
-A forma recomendada agora e simplesmente dar duplo clique em:
+O fluxo de publicacao da V1.5.7 segue o modelo da Automacao Agilize: o git push
+do codigo e desejavel, mas uma falha de push nao bloqueia a tentativa de criar
+a GitHub Release pelo GitHub CLI.
 
-  PUBLICAR_NOVA_VERSAO.bat
+Fonte oficial de atualizacao do aplicativo:
+https://github.com/JoseLuiz095/Pesquisa-PDF/releases/latest
 
-O script pergunta/sugere a nova versao e executa build + push + Release.
+O aplicativo NAO usa o VERSAO.txt remoto da branch main para anunciar updates.
 
-Repositorio oficial:
+DIAGNOSTICO GITHUB
+------------------
+FERRAMENTAS\11_DIAGNOSTICAR_GITHUB.bat
 
-  https://github.com/JoseLuiz095/Pesquisa-PDF.git
+Mais detalhes:
+DOCUMENTACAO\ATUALIZACOES_GITHUB.txt
 
-DIAGNOSTICO
------------
-Build:
-  LOGS\gerar_instalador.log
 
-Publicacao:
-  LOGS\publicar_versao.log
+ESPACO DE BUILD - V1.5.7
+------------------------
+O build agora reutiliza um unico ambiente em %%LOCALAPPDATA%%\PesquisaPDFBuild.
+Arquivos temporarios sao apagados ao final do build.
+Antes de publicar, mantenha pelo menos 2 GB livres no disco.
+Se necessario, execute FERRAMENTAS\LIMPAR_TEMPORARIOS_BUILD.bat.
 
-USUARIO FINAL
--------------
-Entregue somente:
+Nao mantenha varias pastas antigas ja compiladas em Downloads: cada versao antiga
+pode conter centenas de MB em .buildenv, SAIDA e RUNTIME.
 
-  SAIDA\RELEASE\PesquisaPDF-Setup.exe
+V1.5.8 - VISUALIZADOR DE OCORRENCIA
+-----------------------------------
+Ao clicar em um resultado, o Pesquisa PDF abre um visualizador interno na pagina
+localizada e destaca em verde a palavra/valor encontrado. Isso funciona tanto em
+PDF com texto quanto em PDF de imagem processado por OCR e nao depende de Edge,
+Chrome ou Adobe Reader. O PDF original nao e alterado. O visualizador inclui zoom,
+rolagem, pagina anterior/proxima e opcao de abrir no programa padrao do Windows.
+
+Nesta versao o cache de pesquisa e atualizado para armazenar as coordenadas das
+palavras. Na primeira pesquisa apos atualizar, PDFs ja conhecidos podem ser
+reindexados uma unica vez para gerar essas coordenadas.

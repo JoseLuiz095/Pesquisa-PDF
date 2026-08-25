@@ -5,27 +5,69 @@ $LogFile = Join-Path $LogDir "gerar_instalador.log"
 $ReleaseDir = Join-Path $Root "SAIDA\RELEASE"
 $AppDistDir = Join-Path $Root "SAIDA\APP"
 $BuildDir = Join-Path $Root "SAIDA\BUILD"
-$BuildEnv = Join-Path $Root ".buildenv"
+
+# Ambiente de build compartilhado fora da pasta de cada versao. Assim extrair
+# uma nova versao nao cria outro venv de centenas de MB em Downloads.
+$BuildHome = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "PesquisaPDFBuild" } else { Join-Path $env:TEMP "PesquisaPDFBuild" }
+$BuildEnv = Join-Path $BuildHome "venv"
+$MinFreeBytes = 2GB
 
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 if (Test-Path $LogFile) { Remove-Item $LogFile -Force }
 Start-Transcript -Path $LogFile -Force | Out-Null
 
-function Stop-WithError([string]$Message) {
-    throw $Message
+function Stop-WithError([string]$Message) { throw $Message }
+
+function Get-FreeBytes([string]$PathValue) {
+    $full = [System.IO.Path]::GetFullPath($PathValue)
+    $rootPath = [System.IO.Path]::GetPathRoot($full)
+    $drive = New-Object System.IO.DriveInfo($rootPath)
+    return [int64]$drive.AvailableFreeSpace
+}
+
+function Format-GB([int64]$Bytes) {
+    return ([math]::Round($Bytes / 1GB, 2)).ToString("0.00") + " GB"
+}
+
+function Assert-FreeSpace([string]$Stage) {
+    $projectFree = Get-FreeBytes $Root
+    $buildFree = Get-FreeBytes $BuildHome
+    Write-Host "  Espaco livre no projeto: $(Format-GB $projectFree)"
+    if ([System.IO.Path]::GetPathRoot($Root) -ne [System.IO.Path]::GetPathRoot($BuildHome)) {
+        Write-Host "  Espaco livre no build:   $(Format-GB $buildFree)"
+    }
+    if ($projectFree -lt $MinFreeBytes -or $buildFree -lt $MinFreeBytes) {
+        Stop-WithError (
+            "Espaco livre insuficiente para $Stage. Libere pelo menos 2 GB no disco. " +
+            "Apague pastas antigas PesquisaPDF_Desktop_V1_* em Downloads (principalmente .buildenv, SAIDA e RUNTIME) " +
+            "e esvazie a Lixeira antes de tentar novamente."
+        )
+    }
+}
+
+function Remove-BuildArtifacts {
+    Write-Host "  Limpando temporarios de compilacoes anteriores..."
+    foreach ($path in @($BuildDir, (Join-Path $AppDistDir "PesquisaPDF"))) {
+        if (Test-Path $path) {
+            Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    # Remove o venv legado que ficava dentro de cada ZIP antigo, caso exista
+    # nesta pasta. O venv atual e compartilhado em LocalAppData.
+    $legacyVenv = Join-Path $Root ".buildenv"
+    if (Test-Path $legacyVenv) {
+        Remove-Item $legacyVenv -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Find-InnoSetup {
     $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($cmd -and (Test-Path -LiteralPath $cmd.Source)) {
-        return $cmd.Source
-    }
+    if ($cmd -and (Test-Path -LiteralPath $cmd.Source)) { return $cmd.Source }
 
     $candidates = @()
     if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe") }
     if (${env:ProgramFiles(x86)}) { $candidates += (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe") }
     if ($env:ProgramFiles) { $candidates += (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe") }
-
     foreach ($candidate in $candidates) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
@@ -37,8 +79,7 @@ function Find-InnoSetup {
     )
     foreach ($regRoot in $registryRoots) {
         if (-not (Test-Path $regRoot)) { continue }
-        $items = Get-ChildItem $regRoot -ErrorAction SilentlyContinue
-        foreach ($item in $items) {
+        foreach ($item in (Get-ChildItem $regRoot -ErrorAction SilentlyContinue)) {
             $props = Get-ItemProperty $item.PSPath -ErrorAction SilentlyContinue
             if ($props.DisplayName -like "Inno Setup 6*") {
                 $installLocation = [string]$props.InstallLocation
@@ -49,115 +90,100 @@ function Find-InnoSetup {
             }
         }
     }
-
-    # Winget normalmente instala por usuario neste local. Como ultimo fallback,
-    # procura apenas dentro de LOCALAPPDATA\Programs, evitando varrer o disco todo.
-    $localPrograms = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Programs" } else { $null }
-    if ($localPrograms -and (Test-Path $localPrograms)) {
-        $found = Get-ChildItem -LiteralPath $localPrograms -Filter "ISCC.exe" -File -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -match "Inno Setup 6" } |
-            Select-Object -First 1
-        if ($found) { return $found.FullName }
-    }
-
     return $null
 }
 
 try {
     $Version = (Get-Content (Join-Path $Root "VERSAO.txt") -Raw).Trim()
-    if ($Version -notmatch '^\d+\.\d+\.\d+$') {
-        Stop-WithError "VERSAO.txt possui valor invalido: $Version"
-    }
+    if ($Version -notmatch '^\d+\.\d+\.\d+$') { Stop-WithError "VERSAO.txt possui valor invalido: $Version" }
 
     Write-Host "============================================================"
     Write-Host "Pesquisa PDF - Gerador do Instalador EXE"
     Write-Host "============================================================"
     Write-Host ""
     Write-Host "Versao: $Version"
-    Write-Host "Estrutura: APP / INSTALADOR / FERRAMENTAS / RUNTIME / SAIDA"
+    Write-Host "Build compartilhado: $BuildHome"
     Write-Host "Log: $LogFile"
     Write-Host ""
 
-    Write-Host "[1/7] Preparando ambiente de compilacao..."
+    Remove-BuildArtifacts
+    Assert-FreeSpace "iniciar o build"
+
+    Write-Host "[1/8] Preparando ambiente de compilacao..."
+    New-Item -ItemType Directory -Path $BuildHome -Force | Out-Null
     $py = Get-Command py.exe -ErrorAction SilentlyContinue
     $python = Get-Command python.exe -ErrorAction SilentlyContinue
-    if (-not $py -and -not $python) {
-        Stop-WithError "Python 3 nao foi encontrado no computador de desenvolvimento."
-    }
+    if (-not $py -and -not $python) { Stop-WithError "Python 3 nao foi encontrado no computador de desenvolvimento." }
 
     if (-not (Test-Path (Join-Path $BuildEnv "Scripts\python.exe"))) {
-        if ($py) {
-            & $py.Source -3 -m venv $BuildEnv
-        } else {
-            & $python.Source -m venv $BuildEnv
-        }
-        if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao criar .buildenv." }
+        if ($py) { & $py.Source -3 -m venv $BuildEnv } else { & $python.Source -m venv $BuildEnv }
+        if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao criar o ambiente compartilhado de build." }
     }
 
     $buildPython = Join-Path $BuildEnv "Scripts\python.exe"
-    & $buildPython -m pip install --disable-pip-version-check -q -r (Join-Path $Root "REQUISITOS\app.txt") -r (Join-Path $Root "REQUISITOS\build.txt")
+    & $buildPython -m pip install --disable-pip-version-check --no-cache-dir -q -r (Join-Path $Root "REQUISITOS\app.txt") -r (Join-Path $Root "REQUISITOS\build.txt")
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao instalar dependencias de compilacao." }
 
-    Write-Host "[2/7] Preparando OCR portatil..."
+    Write-Host "[2/8] Preparando OCR portatil compacto..."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "FERRAMENTAS\preparar_ocr_portatil.ps1") -Quiet
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao preparar OCR portatil." }
 
-    Write-Host "[3/7] Gerando metadados da versao..."
+    Assert-FreeSpace "compilar o executavel"
+
+    Write-Host "[3/8] Gerando metadados da versao..."
     & $buildPython (Join-Path $Root "INSTALADOR\gerar_version_info.py") *> $null
     if ($LASTEXITCODE -ne 0) { Stop-WithError "Falha ao gerar metadados da versao." }
 
-    Write-Host "[4/7] Gerando PesquisaPDF.exe..."
-    if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
-    $appOutput = Join-Path $AppDistDir "PesquisaPDF"
-    if (Test-Path $appOutput) { Remove-Item $appOutput -Recurse -Force }
+    Write-Host "[4/8] Gerando PesquisaPDF.exe..."
     New-Item -ItemType Directory -Path $BuildDir -Force | Out-Null
     New-Item -ItemType Directory -Path $AppDistDir -Force | Out-Null
-
     & $buildPython -m PyInstaller --noconfirm --clean --workpath $BuildDir --distpath $AppDistDir (Join-Path $Root "INSTALADOR\PesquisaPDF.spec")
     if ($LASTEXITCODE -ne 0) { Stop-WithError "PyInstaller retornou erro." }
     $appExe = Join-Path $AppDistDir "PesquisaPDF\PesquisaPDF.exe"
     if (-not (Test-Path $appExe)) { Stop-WithError "PesquisaPDF.exe nao foi gerado em SAIDA\APP\PesquisaPDF." }
 
-    Write-Host "[5/7] Localizando Inno Setup 6..."
+    Write-Host "[5/8] Localizando Inno Setup 6..."
     $iscc = Find-InnoSetup
-    if (-not $iscc) {
-        if (Get-Command winget.exe -ErrorAction SilentlyContinue) {
-            Write-Host "Inno Setup nao localizado. Solicitando instalacao/reparo pelo winget..."
-            & winget install --id JRSoftware.InnoSetup --exact --silent --accept-package-agreements --accept-source-agreements
-            Start-Sleep -Seconds 2
-            $iscc = Find-InnoSetup
-        }
+    if (-not $iscc -and (Get-Command winget.exe -ErrorAction SilentlyContinue)) {
+        Write-Host "Inno Setup nao localizado. Solicitando instalacao pelo winget..."
+        & winget install --id JRSoftware.InnoSetup --exact --silent --accept-package-agreements --accept-source-agreements
+        Start-Sleep -Seconds 2
+        $iscc = Find-InnoSetup
     }
-
-    if (-not $iscc) {
-        $expectedUser = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe" } else { "" }
-        Stop-WithError ("Inno Setup 6 esta instalado, mas ISCC.exe nao foi localizado. Caminho principal verificado: " + $expectedUser)
-    }
+    if (-not $iscc) { Stop-WithError "Inno Setup 6 nao foi localizado." }
     Write-Host "Compilador: $iscc"
 
-    Write-Host "[6/7] Compilando PesquisaPDF-Setup.exe..."
+    Assert-FreeSpace "gerar o instalador"
+
+    Write-Host "[6/8] Compilando PesquisaPDF-Setup.exe..."
     New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
     $setup = Join-Path $ReleaseDir "PesquisaPDF-Setup.exe"
     $shaFile = Join-Path $ReleaseDir "PesquisaPDF-Setup.exe.sha256"
     Remove-Item $setup,$shaFile -Force -ErrorAction SilentlyContinue
-
     & $iscc "/DMyAppVersion=$Version" (Join-Path $Root "INSTALADOR\PesquisaPDF.iss")
     if ($LASTEXITCODE -ne 0) { Stop-WithError "O compilador do Inno Setup retornou erro." }
     if (-not (Test-Path $setup)) { Stop-WithError "PesquisaPDF-Setup.exe nao foi gerado em SAIDA\RELEASE." }
 
-    Write-Host "[7/7] Gerando SHA-256..."
+    Write-Host "[7/8] Gerando SHA-256..."
     $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
     Set-Content -Path $shaFile -Encoding ASCII -Value "$hash  PesquisaPDF-Setup.exe"
+
+    Write-Host "[8/8] Limpando temporarios do build..."
+    # O instalador ja contem o aplicativo e o OCR. Mantemos apenas Setup + SHA.
+    foreach ($path in @($BuildDir, (Join-Path $AppDistDir "PesquisaPDF"), (Join-Path $Root "RUNTIME\tesseract"))) {
+        if (Test-Path $path) { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 
     Write-Host ""
     Write-Host "============================================================"
     Write-Host "SUCESSO"
     Write-Host "============================================================"
-    Write-Host "Aplicativo: $appExe"
     Write-Host "Instalador: $setup"
     Write-Host "SHA-256:   $shaFile"
+    Write-Host "Build env: $BuildEnv (reutilizado nas proximas versoes)"
     Write-Host "Log:       $LogFile"
     Write-Host ""
+    Write-Host "Temporarios SAIDA\BUILD, SAIDA\APP e RUNTIME\tesseract foram removidos."
     Write-Host "O usuario final precisa apenas do PesquisaPDF-Setup.exe."
     Stop-Transcript | Out-Null
     exit 0
